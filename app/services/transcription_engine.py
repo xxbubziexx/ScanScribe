@@ -79,7 +79,27 @@ class TranscriptionEngine:
         if rel_path.exists():
             return str(rel_path)
 
-        # 3. Public safety default aliases -> local whisper-small.en-police-radio
+        # 3. ScanScribe public safety radio v1.0.0 default -> local or HF repo
+        if self.model_name in ("scanscribe-public-safety-radio-v1.0.0",):
+            alt_local = Path(self.config.model.path) / "scanscribe-public-safety-radio-v1.0.0"
+            if alt_local.exists():
+                return str(alt_local)
+            alt_rel = Path("models") / "scanscribe-public-safety-radio-v1.0.0"
+            if alt_rel.exists():
+                return str(alt_rel)
+            return "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+
+        # 4. Default Whisper small -> local or openai/whisper-small
+        if self.model_name == "whisper-small":
+            alt_local = Path(self.config.model.path) / "whisper-small"
+            if alt_local.exists():
+                return str(alt_local)
+            alt_rel = Path("models") / "whisper-small"
+            if alt_rel.exists():
+                return str(alt_rel)
+            return "openai/whisper-small"
+
+        # 5. Legacy public safety aliases -> local whisper-small.en-police-radio
         if self.model_name in ("whisper-small.en-police-radio", "xxbubziexx-whisper-small-public-safety", "whisper-public-safety-latest2"):
             alt_local = Path(self.config.model.path) / "whisper-small.en-police-radio"
             if alt_local.exists():
@@ -90,7 +110,7 @@ class TranscriptionEngine:
             # Default to Hugging Face Hub repo ID
             return "sepiaapps/whisper-small.en-police-radio"
 
-        # 4. Public safety v2 Final alias -> local or HF repo
+        # 6. Legacy public safety v2 Final alias -> local or HF repo
         if self.model_name in ("whisper-small-public-safety-v2-FINAL", "whisper-small-public-safety-v2"):
             alt_local = Path(self.config.model.path) / "whisper-small-public-safety-v2-FINAL"
             if alt_local.exists():
@@ -100,11 +120,11 @@ class TranscriptionEngine:
                 return str(alt_rel)
             return "xxbubziexx/whisper-small-public-safety-v2-FINAL"
 
-        # 5. If model_name is an explicit Hugging Face repo ID
+        # 7. If model_name is an explicit Hugging Face repo ID
         if "/" in self.model_name:
             return self.model_name
 
-        # 6. Default fallback to string of model_path
+        # 8. Default fallback to string of model_path
         return str(self.model_path)
         
     def load_model(self):

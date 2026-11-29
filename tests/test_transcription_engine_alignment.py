@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 import pytest
+from app.config import ModelConfig
 from app.services.transcription_engine import TranscriptionEngine
 
 
@@ -71,3 +72,19 @@ def test_component_wise_processor_fallback():
         assert success is True
         assert engine.is_english_only is True
         assert len(engine.processor.tokenizer) == 51864
+
+
+def test_default_model_config_and_target_resolution(tmp_path):
+    assert ModelConfig().name == "scanscribe-public-safety-radio-v1.0.0"
+
+    engine = TranscriptionEngine()
+    engine.model_name = "scanscribe-public-safety-radio-v1.0.0"
+    engine.model_path = tmp_path / "scanscribe-public-safety-radio-v1.0.0"
+    engine.config.model.path = str(tmp_path)
+    with patch("app.services.transcription_engine.Path.exists", return_value=False):
+        assert engine._resolve_model_target() == "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+
+    engine.model_name = "whisper-small"
+    engine.model_path = tmp_path / "whisper-small"
+    with patch("app.services.transcription_engine.Path.exists", return_value=False):
+        assert engine._resolve_model_target() == "openai/whisper-small"

@@ -116,47 +116,18 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
 
   # 4. Whisper Model
   echo "4. Whisper Speech-to-Text Model:"
-  echo "   [1] sepiaapps/whisper-small.en-police-radio            (CrimeRadar Police Radio - Recommended Default)"
-  echo "   [2] xxbubziexx/whisper-small-public-safety-v2-FINAL   (ScanScribe Public Safety v2 Final)"
-  echo "   [3] openai/whisper-base                               (Lightweight / Low-RAM)"
-  echo "   [4] openai/whisper-small                              (Standard General English)"
-  echo "   [5] openai/whisper-medium                             (High Accuracy / Requires 8GB+ VRAM)"
-  echo "   [6] Custom Hugging Face model repository"
-  MODEL_CHOICE=$(prompt_user "   Choose model [1-6] or enter Model ID" "1" "sepiaapps/whisper-small.en-police-radio")
+  echo "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)"
+  echo "   [2] openai/whisper-small                              (Default Whisper Small)"
+  MODEL_CHOICE=$(prompt_user "   Choose model [1-2]" "1" "xxbubziexx/scanscribe-public-safety-radio-v1.0.0")
 
   case "$MODEL_CHOICE" in
-    1)
-      MODEL="whisper-small.en-police-radio"
-      CUSTOM_MODEL_URL="sepiaapps/whisper-small.en-police-radio"
-      ;;
-    2)
-      MODEL="whisper-small-public-safety-v2-FINAL"
-      CUSTOM_MODEL_URL="xxbubziexx/whisper-small-public-safety-v2-FINAL"
-      ;;
-    3)
-      MODEL="whisper-base"
-      CUSTOM_MODEL_URL="openai/whisper-base"
-      ;;
-    4)
+    2|whisper-small|openai/whisper-small)
       MODEL="whisper-small"
       CUSTOM_MODEL_URL="openai/whisper-small"
       ;;
-    5)
-      MODEL="whisper-medium"
-      CUSTOM_MODEL_URL="openai/whisper-medium"
-      ;;
-    6)
-      CUSTOM_INPUT=$(prompt_user "   Enter Hugging Face Model ID" "xxbubziexx/whisper-small-public-safety-v2-FINAL")
-      CUSTOM_MODEL_URL="$CUSTOM_INPUT"
-      MODEL=$(basename "$CUSTOM_INPUT")
-      ;;
     *)
-      if [[ "$MODEL_CHOICE" == *"/"* ]]; then
-        CUSTOM_MODEL_URL="$MODEL_CHOICE"
-        MODEL=$(basename "$MODEL_CHOICE")
-      else
-        MODEL="$MODEL_CHOICE"
-      fi
+      MODEL="scanscribe-public-safety-radio-v1.0.0"
+      CUSTOM_MODEL_URL="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
       ;;
   esac
   echo ""
@@ -231,8 +202,16 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
   echo ""
 else
   # Non-interactive defaults
-  [ -z "$MODEL" ] && MODEL="whisper-small.en-police-radio"
-  [ -z "$CUSTOM_MODEL_URL" ] && [ "$MODEL" = "whisper-small.en-police-radio" ] && CUSTOM_MODEL_URL="sepiaapps/whisper-small.en-police-radio"
+  case "${MODEL:-}" in
+    whisper-small|openai/whisper-small)
+      MODEL="whisper-small"
+      CUSTOM_MODEL_URL="openai/whisper-small"
+      ;;
+    *)
+      MODEL="scanscribe-public-safety-radio-v1.0.0"
+      CUSTOM_MODEL_URL="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+      ;;
+  esac
   [ "$WORKERS" -le 0 ] && WORKERS=$RECOMMENDED_WORKERS
   [ -z "$INGEST_DIR" ] && INGEST_DIR="$INSTALL_DIR/ingest"
 fi
@@ -327,6 +306,7 @@ EOF
   # Prepare initial config.yml if not existing
   if [ ! -f "$INSTALL_DIR/config.yml" ]; then
     cp "$INSTALL_DIR/config.yml.example" "$INSTALL_DIR/config.yml"
+    sed -i "s/name: scanscribe-public-safety-radio-v1\.0\.0/name: $MODEL/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     sed -i "s/device: cuda/device: $MODE/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     sed -i "s/port: 8000/port: $PORT/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     sed -i "s/workers: [0-9]*/workers: $WORKERS/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
@@ -428,14 +408,10 @@ MODEL_DIR="$INSTALL_DIR/models/$MODEL"
 if [ ! -d "$MODEL_DIR" ] || [ -z "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
   if [ -n "$CUSTOM_MODEL_URL" ]; then
     HF_REPO="$CUSTOM_MODEL_URL"
-  elif [ "$MODEL" = "whisper-small.en-police-radio" ]; then
-    HF_REPO="sepiaapps/whisper-small.en-police-radio"
-  elif [ "$MODEL" = "whisper-small-public-safety-v2-FINAL" ]; then
-    HF_REPO="xxbubziexx/whisper-small-public-safety-v2-FINAL"
-  elif [[ "$MODEL" == *"/"* ]]; then
-    HF_REPO="$MODEL"
+  elif [ "$MODEL" = "whisper-small" ]; then
+    HF_REPO="openai/whisper-small"
   else
-    HF_REPO="openai/$MODEL"
+    HF_REPO="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
   fi
   "$VENV_PY" - <<EOF
 import sys

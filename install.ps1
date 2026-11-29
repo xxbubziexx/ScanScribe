@@ -153,47 +153,21 @@ if ($isInteractive) {
 
     # 4. Whisper Model
     Write-Host "4. Whisper Speech-to-Text Model:" -ForegroundColor White
-    Write-Host "   [1] sepiaapps/whisper-small.en-police-radio            (CrimeRadar Police Radio - Recommended Default)" -ForegroundColor Green
-    Write-Host "   [2] xxbubziexx/whisper-small-public-safety-v2-FINAL   (ScanScribe Public Safety v2 Final)" -ForegroundColor Green
-    Write-Host "   [3] openai/whisper-base                               (Lightweight / Low-RAM)"
-    Write-Host "   [4] openai/whisper-small                              (Standard General English)"
-    Write-Host "   [5] openai/whisper-medium                             (High Accuracy / Requires 8GB+ VRAM)"
-    Write-Host "   [6] Custom Hugging Face model repository"
-    $modelChoice = Prompt-Setting -PromptText "   Choose model [1-6] or enter Model ID" -DefaultVal "1" -DefaultHint "sepiaapps/whisper-small.en-police-radio"
+    Write-Host "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)" -ForegroundColor Green
+    Write-Host "   [2] openai/whisper-small                              (Default Whisper Small)"
+    $modelChoice = Prompt-Setting -PromptText "   Choose model [1-2]" -DefaultVal "1" -DefaultHint "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
 
-    switch ($modelChoice) {
-        "1" {
-            $Model = "whisper-small.en-police-radio"
-            $CustomModelUrl = "sepiaapps/whisper-small.en-police-radio"
-        }
-        "2" {
-            $Model = "whisper-small-public-safety-v2-FINAL"
-            $CustomModelUrl = "xxbubziexx/whisper-small-public-safety-v2-FINAL"
-        }
-        "3" {
-            $Model = "whisper-base"
-            $CustomModelUrl = "openai/whisper-base"
-        }
-        "4" {
+    switch ($modelChoice.ToLower()) {
+        { $_ -in "2", "whisper-small", "openai/whisper-small" } {
             $Model = "whisper-small"
             $CustomModelUrl = "openai/whisper-small"
         }
-        "5" {
-            $Model = "whisper-medium"
-            $CustomModelUrl = "openai/whisper-medium"
-        }
-        "6" {
-            $customInput = Prompt-Setting -PromptText "   Enter Hugging Face Model ID (e.g. xxbubziexx/whisper-small-public-safety-v2-FINAL)" -DefaultVal "xxbubziexx/whisper-small-public-safety-v2-FINAL"
-            $CustomModelUrl = $customInput
-            $Model = if ($customInput -like "*/*") { $customInput.Split("/")[-1] } else { $customInput }
-        }
         default {
-            if ($modelChoice -like "*/*") {
-                $CustomModelUrl = $modelChoice
-                $Model = $modelChoice.Split("/")[-1]
-            } else {
-                $Model = $modelChoice
+            if ($_ -notin "1", "scanscribe-public-safety-radio-v1.0.0", "xxbubziexx/scanscribe-public-safety-radio-v1.0.0") {
+                Write-Host "    [!] Unrecognized model choice '$modelChoice'; using default xxbubziexx/scanscribe-public-safety-radio-v1.0.0." -ForegroundColor Yellow
             }
+            $Model = "scanscribe-public-safety-radio-v1.0.0"
+            $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
         }
     }
     Write-Host ""
@@ -286,9 +260,12 @@ if ($isInteractive) {
 } else {
     # Non-interactive fallback
     if (-not $Mode) { $Mode = $recommendedMode }
-    if (-not $Model) { 
-        $Model = "whisper-small.en-police-radio"
-        if (-not $CustomModelUrl) { $CustomModelUrl = "sepiaapps/whisper-small.en-police-radio" }
+    if ($Model -and ($Model.ToLower() -in "whisper-small", "openai/whisper-small")) {
+        $Model = "whisper-small"
+        $CustomModelUrl = "openai/whisper-small"
+    } else {
+        $Model = "scanscribe-public-safety-radio-v1.0.0"
+        $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
     }
     if (-not $NerModel) { $NerModel = "xxbubziexx/incident_ner_v1" }
     if ($Workers -le 0) { $Workers = $recommendedWorkers }
@@ -429,7 +406,8 @@ CONFIG_PATH=/app/config.yml
     $configFile = Join-Path $InstallDir "config.yml"
     if (-not (Test-Path $configFile)) {
         Copy-Item (Join-Path $InstallDir "config.yml.example") $configFile -Force
-        (Get-Content $configFile) -replace 'device: cuda', "device: $Mode" `
+        (Get-Content $configFile) -replace 'name: scanscribe-public-safety-radio-v1\.0\.0', "name: $Model" `
+                                  -replace 'device: cuda', "device: $Mode" `
                                   -replace 'port: 8000', "port: $Port" `
                                   -replace 'workers: \d+', "workers: $Workers" | Set-Content $configFile -Encoding utf8
         if ($OpenRouterApiKey) {
@@ -587,16 +565,12 @@ Write-Host "[6/7] Pre-loading Whisper model ($Model)..." -ForegroundColor Green
 $modelDir = Join-Path $InstallDir "models\$Model"
 if (-not (Test-Path $modelDir) -or -not (Get-ChildItem -Path $modelDir -File)) {
     Write-Host "    Downloading model weights from Hugging Face..."
-    $hfRepo = if ($CustomModelUrl) { 
-        $CustomModelUrl 
-    } elseif ($Model -eq "whisper-small.en-police-radio") { 
-        "sepiaapps/whisper-small.en-police-radio" 
-    } elseif ($Model -eq "whisper-small-public-safety-v2-FINAL") {
-        "xxbubziexx/whisper-small-public-safety-v2-FINAL"
-    } elseif ($Model -like "*/*") {
-        $Model
-    } else { 
-        "openai/$Model" 
+    $hfRepo = if ($CustomModelUrl) {
+        $CustomModelUrl
+    } elseif ($Model -eq "whisper-small") {
+        "openai/whisper-small"
+    } else {
+        "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
     }
     
     $downloadScript = @"

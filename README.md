@@ -74,7 +74,7 @@ Whether running as a dedicated field station on Windows or a 24/7 ingestion serv
 ## Core Capabilities
 
 ### 🎙️ Specialized Public Safety Transcription
-- **Pre-Tuned Foundation Models**: Ships pre-configured with **`sepiaapps/whisper-small.en-police-radio`** (CrimeRadar) and supports custom fine-tuned checkpoints like **`xxbubziexx/whisper-small-public-safety-v2-FINAL`**.
+- **Pre-Tuned Foundation Models**: Ships pre-configured with **`xxbubziexx/scanscribe-public-safety-radio-v1.0.0`** (with **`openai/whisper-small`** available as the standard Whisper option).
 - **Voice Activity Detection (VAD) & Silence Gate**: Built-in Silero VAD cuts radio dead-air and noise floor squelch before transcription, dramatically reducing compute time.
 - **Hardware Acceleration**: Automatic runtime optimization for both **CPU** (multi-threaded AVX2/AVX-512) and **NVIDIA GPU** (CUDA FP16).
 - **Exact Vocabulary Alignment**: Automatically safeguards against tokenizer token-shift, guaranteeing clean, distortion-free English transcripts.
@@ -262,7 +262,7 @@ If your radio scanner is connected to a dedicated receiver PC, use the companion
 ```yaml
 # Whisper Transcription
 model:
-  name: "whisper-small.en-police-radio"  # HuggingFace hub model or local path
+  name: "scanscribe-public-safety-radio-v1.0.0"  # scanscribe-public-safety-radio-v1.0.0 or whisper-small
   device: "cpu"                           # cpu or cuda
   workers: 4                             # Concurrency threads for transcription
 

@@ -10,8 +10,8 @@
 
 # ==================== MODEL SETTINGS ====================
 model:
-  # Whisper model folder name (e.g. whisper-small.en-police-radio or HuggingFace repo ID)
-  name: whisper-small.en-police-radio
+  # Whisper model folder name (scanscribe-public-safety-radio-v1.0.0 or whisper-small)
+  name: scanscribe-public-safety-radio-v1.0.0
   # Model directory path (/app/models in Docker, or local ./models path in native mode)
   path: /app/models
   # Parallel transcription worker threads (0 = all CPU cores)

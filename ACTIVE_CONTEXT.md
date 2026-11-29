@@ -8,7 +8,7 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
 
 - **Active Development Branch:** `snapshot` (ahead of release branch `main`; commit all changes to `snapshot` only — see [`AGENTS.md`](file:///a:/Scanscribe_Projects/scanscribe/AGENTS.md)).
 - **Runtime & Database:** Unified SQLite DB (`data/scanscribe.db`, `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`), managed via Alembic ([`alembic/versions/`](file:///a:/Scanscribe_Projects/scanscribe/alembic/versions/)). Live Ubuntu node runs inside Docker with `./app` bind-mounted (`scanscribe restart` picks up app code edits).
-- **Audio & Intelligence Pipelines:** Local Whisper ASR (`sepiaapps/whisper-small.en-police-radio`), local NER (`xxbubziexx/incident_ner_v1`), optional OpenRouter LLM incident routing, and hardened NER-only mode (`events_pipeline.ner_only: true`).
+- **Audio & Intelligence Pipelines:** Local Whisper ASR (`xxbubziexx/scanscribe-public-safety-radio-v1.0.0` default, or `openai/whisper-small`), local NER (`xxbubziexx/incident_ner_v1`), optional OpenRouter LLM incident routing, and hardened NER-only mode (`events_pipeline.ner_only: true`).
 - **Frontend:** React + Vite + Tailwind compiled into [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
 
 ---
@@ -43,3 +43,14 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - `.venv\Scripts\python.exe -m pytest tests/test_database_dashboard.py -v`: **5 passed**.
   - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 1.86s`).
   - Targeted Vitest (`DatabaseDashboard.test.tsx`, `App.test.tsx`, `TopNav.test.tsx`, `AdminMobileRestriction.test.tsx`): **4 test files passed (24 tests passed)**.
+
+### 2026-11-29 | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed (Installer ASR Model Selection Update):**
+  - Updated [`install.ps1`](file:///a:/Scanscribe_Projects/scanscribe/install.ps1) and [`install.sh`](file:///a:/Scanscribe_Projects/scanscribe/install.sh) interactive menus, non-interactive defaults, Docker `config.yml` substitution, and Hugging Face pre-download resolution to restrict Whisper ASR model selection strictly to **`xxbubziexx/scanscribe-public-safety-radio-v1.0.0`** (default `[1]`) and **`openai/whisper-small`** (`[2]`). Incident NER (`xxbubziexx/incident_ner_v1`) remains unchanged.
+  - Updated [`ModelConfig.name`](file:///a:/Scanscribe_Projects/scanscribe/app/config.py#L39), [`config.yml.example`](file:///a:/Scanscribe_Projects/scanscribe/config.yml.example#L13-L14), [`README.md`](file:///a:/Scanscribe_Projects/scanscribe/README.md), and [`TranscriptionEngine._resolve_model_target()`](file:///a:/Scanscribe_Projects/scanscribe/app/services/transcription_engine.py#L82-L108) (retaining legacy alias resolution for backwards compatibility).
+  - Added default config and resolver coverage in [`tests/test_transcription_engine_alignment.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_transcription_engine_alignment.py#L77-L90).
+- **Verification Performed:**
+  - PowerShell AST parser on `install.ps1`: **0 errors**; Git Bash `bash -n install.sh`: **OK**.
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **189 passed** (`31.38s`).
+- **Next Tasks / Unfinished Work:**
+  - Promote `snapshot` → `main` so public installer scripts (`main` branch one-liners) serve the new ASR model defaults when ready.

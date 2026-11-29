@@ -36,7 +36,7 @@ _load_env_file(_ENV_FILE)
 
 class ModelConfig(BaseModel):
     """Model configuration."""
-    name: str = "whisper-small.en-police-radio"
+    name: str = "scanscribe-public-safety-radio-v1.0.0"
     path: str = str(_BASE_DIR / "models")
     workers: int = 3
     device: Literal["cpu", "cuda"] = "cpu"
