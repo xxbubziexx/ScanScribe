@@ -289,7 +289,7 @@ def process_transcript_for_monitor(
                 )
                 return
 
-        if open_events and ((seq_label == "UNIT_ACKNOWLEDGE" and not entities) or is_pure_chatter(transcript, entities)):
+        if open_events and ((seq_label in ("UNIT_ACKNOWLEDGE", "DISPATCH_ACKNOWLEDGE") and not entities) or is_pure_chatter(transcript, entities)):
             append_pipeline_debug(
                 monitor_id=monitor_id,
                 log_entry_id=log_entry_id,

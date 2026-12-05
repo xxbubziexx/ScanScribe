@@ -13,7 +13,7 @@ import app.models  # noqa: F401 - register ORM models
 from app.config import Config, EventsPipelineConfig
 from app.database import Base
 from app.main import app
-from app.models.event import Monitor, SpanStore
+from app.models.event import Event, Monitor, SpanStore
 from app.models.log_entry import LogEntry
 from app.models.user import User
 from app.routes.auth import get_current_user
@@ -45,6 +45,9 @@ def _sqlite_session():
 
 
 def test_canonical_labels_and_inspect_multitask_metadata(tmp_path):
+    assert "DISPATCH_ACKNOWLEDGE" in CANONICAL_SEQ_LABELS
+    assert len(CANONICAL_SEQ_LABELS) == 7
+
     bio = build_bio_label_list(CANONICAL_NER_ENTITY_TYPES)
     assert bio[0] == "O"
     assert len(bio) == 1 + 2 * len(CANONICAL_NER_ENTITY_TYPES)
@@ -338,3 +341,74 @@ def test_admin_router_exposes_modernbert_metadata_and_seq_labels():
     finally:
         ner_service._pipeline = orig_pipeline
         app.dependency_overrides.clear()
+
+
+def test_pipeline_skips_empty_dispatch_ack_chatter_with_open_event():
+    eng, Session = _sqlite_session()
+    try:
+        db = Session()
+        mon = Monitor(name="Fire", talkgroup_ids='["FIRE-DISP"]', keyword_config='["EVT_TYPE"]', enabled=True)
+        db.add(mon)
+        db.flush()
+        le = LogEntry(
+            filename="ack.wav",
+            talkgroup="FIRE-DISP",
+            transcript="Central copy.",
+            timestamp=datetime(2026, 12, 5, 12, 5, 0),
+        )
+        db.add(le)
+        db.flush()
+        ev = Event(
+            event_id="EVT-ACK-001",
+            monitor_id=mon.id,
+            event_type="FIRE",
+            status="open",
+        )
+        db.add(ev)
+        db.commit()
+        mon_id, le_id = mon.id, le.id
+        db.close()
+
+        app_cfg = Config(
+            events_pipeline=EventsPipelineConfig(
+                enabled=True,
+                ner_only=False,
+                ner_model_path="./models/incident_modernbert_multitask",
+                ner_suppress_on_noise=True,
+                ner_noise_threshold=0.7,
+            )
+        )
+        mock_settings = MagicMock()
+        mock_settings.config = app_cfg
+
+        ack_analysis = {
+            "seq_label": "DISPATCH_ACKNOWLEDGE",
+            "seq_score": 0.99,
+            "seq_scores": {"DISPATCH_ACKNOWLEDGE": 0.99},
+            "entities": {},
+            "raw_output": [],
+            "suppressed_by_noise": False,
+            "latency_ms": 1.8,
+        }
+
+        with (
+            patch("app.services.events.pipeline.EventsSessionLocal", Session),
+            patch("app.services.events.pipeline.LogsSessionLocal", Session),
+            patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
+            patch("app.services.events.pipeline.analyze_transcript", return_value=ack_analysis),
+            patch("app.services.events.pipeline.EventsRouter") as mock_router,
+            patch("app.services.events.pipeline.append_pipeline_debug") as mock_debug,
+        ):
+            process_transcript_for_monitor(
+                monitor_id=mon_id,
+                talkgroup="FIRE-DISP",
+                transcript="Central copy.",
+                log_entry_id=le_id,
+                log_timestamp=datetime(2026, 12, 5, 12, 5, 0),
+            )
+
+        assert mock_router.route_transcript.call_count == 0
+        assert mock_debug.call_args.kwargs["action"] == "local_skip_chatter"
+        assert mock_debug.call_args.kwargs["seq_label"] == "DISPATCH_ACKNOWLEDGE"
+    finally:
+        eng.dispose()

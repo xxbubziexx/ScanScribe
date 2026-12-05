@@ -71,3 +71,14 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **195 passed** (`29.47s`).
 - **Next Tasks / Unfinished Work:**
   - Train/point `events_pipeline.ner_model_path` to the trained `incident_modernbert_multitask` checkpoint when ready and rebuild Ubuntu container via `scanscribe update` so `transformers>=4.48.0` is installed inside the container.
+
+### 2026-12-05 (Follow-up) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed (Real ModernBERT Checkpoint Verification & 7-Class Alignment Fix):**
+  - Tested real trained checkpoint `A:\Scanscribe_Projects\NLP\models\incident_modernbert_multitask` end-to-end against `UnifiedNerPredictor`, `ner_service`, and an in-memory SQLite `process_transcript_for_monitor` pipeline using PyTorch `2.6.0+cu124` + `transformers 5.26.0` (142/142 tensors loaded cleanly).
+  - Discovered the trained checkpoint emits 7 sequence classes (`DISPATCH_ACKNOWLEDGE` at index 0 alongside the previous 6). Added `"DISPATCH_ACKNOWLEDGE"` to `CANONICAL_SEQ_LABELS` in [`ner_multitask_model.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/ner_multitask_model.py#L44-L52), updated the empty acknowledgment chatter filter in [`pipeline.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events/pipeline.py#L292), and added SQLite regression test [`test_pipeline_skips_empty_dispatch_ack_chatter_with_open_event`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_modernbert_ner.py).
+- **Verified Runtime Measurements (`incident_modernbert_multitask`):**
+  - **CUDA (RTX 3060 `bfloat16`):** 4,099 ms cold load, 13.3–26.0 ms steady-state inference (311.6 ms first-call warmup), 319.3 MB VRAM allocated (reclaimed to 8.5 MB on unload).
+  - **CPU (`float32`):** 457.9 ms load, 32.3–54.4 ms inference (40.3 ms avg), 100% prediction & span parity with CUDA `bfloat16`, 100% exact BPE character-offset slice match across all test transcripts.
+  - **Full Pytest Suite:** `.venv\Scripts\python.exe -m pytest tests/ -q`: **196 passed** (`26.82s`).
+- **Next Tasks / Unfinished Work:**
+  - Point `events_pipeline.ner_model_path` to `incident_modernbert_multitask` on Ubuntu/Windows config when deploying and rebuild Docker image via `scanscribe update` (`transformers>=4.48.0`).
