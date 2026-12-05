@@ -115,6 +115,18 @@ def test_ensure_ner_model_loaded_matrix(mock_load, mock_get_settings, enabled, n
     assert mock_load.call_count == (1 if expected_load else 0)
 
 
+def _mock_analysis(entities, raw_output=None, seq_label=None, seq_score=None, suppressed_by_noise=False):
+    return {
+        "seq_label": seq_label,
+        "seq_score": seq_score,
+        "seq_scores": {},
+        "entities": entities,
+        "raw_output": raw_output or [],
+        "suppressed_by_noise": suppressed_by_noise,
+        "latency_ms": 1.0,
+    }
+
+
 def test_process_transcript_ner_only_sqlite_end_to_end(sqlite_db):
     """With enabled=False, ner_only=True, and invalid OpenRouter key: writes spans/observations, 0 events, 0 HTTP calls."""
     monitor_id, log_entry_id = _seed_monitor_and_log(sqlite_db, enabled=True, talkgroup="FIRE-DISP")
@@ -135,8 +147,8 @@ def test_process_transcript_ner_only_sqlite_end_to_end(sqlite_db):
         patch("app.services.events.pipeline.LogsSessionLocal", sqlite_db),
         patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
         patch(
-            "app.services.events.pipeline.extract_entities",
-            return_value=({"UNIT": ["Engine 1"], "ADDRESS": ["123 Main St"], "EVT_TYPE": ["structure fire"]}, []),
+            "app.services.events.pipeline.analyze_transcript",
+            return_value=_mock_analysis({"UNIT": ["Engine 1"], "ADDRESS": ["123 Main St"], "EVT_TYPE": ["structure fire"]}),
         ) as mock_extract,
         patch("app.services.events.pipeline.EventsRouter") as mock_router,
         patch("app.services.events_router_engine.httpx.Client") as mock_httpx_client,
@@ -197,8 +209,8 @@ def test_ner_only_takes_precedence_over_enabled_sqlite(sqlite_db):
         patch("app.services.events.pipeline.LogsSessionLocal", sqlite_db),
         patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
         patch(
-            "app.services.events.pipeline.extract_entities",
-            return_value=({"UNIT": ["Medic 2"], "EVT_TYPE": ["medical"]}, []),
+            "app.services.events.pipeline.analyze_transcript",
+            return_value=_mock_analysis({"UNIT": ["Medic 2"], "EVT_TYPE": ["medical"]}),
         ) as mock_extract,
         patch("app.services.events.pipeline.EventsRouter") as mock_router,
     ):
@@ -241,8 +253,8 @@ def test_full_pipeline_enabled_true_ner_only_false_calls_router(sqlite_db):
         patch("app.services.events.pipeline.LogsSessionLocal", sqlite_db),
         patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
         patch(
-            "app.services.events.pipeline.extract_entities",
-            return_value=({"EVT_TYPE": ["structure fire"], "UNIT": ["Engine 1"]}, []),
+            "app.services.events.pipeline.analyze_transcript",
+            return_value=_mock_analysis({"EVT_TYPE": ["structure fire"], "UNIT": ["Engine 1"]}),
         ),
         patch("app.services.events.pipeline.EventsRouter") as mock_router,
         patch("app.services.events.pipeline.append_pipeline_debug"),
@@ -283,7 +295,7 @@ def test_both_false_is_complete_noop(sqlite_db):
         patch("app.services.events.pipeline.EventsSessionLocal", sqlite_db),
         patch("app.services.events.pipeline.LogsSessionLocal", sqlite_db),
         patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
-        patch("app.services.events.pipeline.extract_entities") as mock_extract,
+        patch("app.services.events.pipeline.analyze_transcript") as mock_extract,
         patch("app.services.events.pipeline.EventsRouter") as mock_router,
     ):
         process_transcript_for_monitor(
@@ -460,8 +472,8 @@ def test_span_commit_failure_logs_warning_and_rolls_back(caplog):
         patch("app.services.events.pipeline.LogsSessionLocal", return_value=MagicMock()),
         patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
         patch(
-            "app.services.events.pipeline.extract_entities",
-            return_value=({"UNIT": ["Engine 1"]}, []),
+            "app.services.events.pipeline.analyze_transcript",
+            return_value=_mock_analysis({"UNIT": ["Engine 1"]}),
         ),
     ):
         process_transcript_for_monitor(

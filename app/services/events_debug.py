@@ -99,6 +99,8 @@ def append_pipeline_debug(
     raw_output: List[dict] = None,
     transcript: str = "",
     llm_output: str = "",
+    seq_label: Optional[str] = None,
+    seq_score: Optional[float] = None,
 ) -> None:
     try:
         raw_str = json.dumps(_json_serializable(raw_output or []), indent=2)
@@ -118,6 +120,10 @@ def append_pipeline_debug(
         "llm_output": _trunc(llm_output or "", 12000),
         "error": error[:500] if error else "",
     }
+    if seq_label:
+        row["seq_label"] = seq_label
+        if seq_score is not None:
+            row["seq_score"] = round(float(seq_score), 4)
     try:
         payload = json.dumps(row, default=str)
     except (TypeError, ValueError) as e:
@@ -146,6 +152,8 @@ def append_ner(
     raw_output: List[dict] = None,
     transcript: str = "",
     llm_output: str = "",
+    seq_label: Optional[str] = None,
+    seq_score: Optional[float] = None,
 ) -> None:
     """Backward-compatible alias for older call sites."""
     append_pipeline_debug(
@@ -159,6 +167,8 @@ def append_ner(
         raw_output=raw_output,
         transcript=transcript,
         llm_output=llm_output,
+        seq_label=seq_label,
+        seq_score=seq_score,
     )
 
 

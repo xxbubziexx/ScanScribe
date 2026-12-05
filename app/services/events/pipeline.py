@@ -15,7 +15,7 @@ from ...models.log_entry import LogEntry
 from ..events_common import event_work_lock, parse_json_list
 from ..events_debug import append_ner as debug_append_ner, append_pipeline_debug
 from ..events_router_engine import EventsRouter
-from ..ner_service import extract_entities, load_ner_model, normalize_span_for_ner
+from ..ner_service import analyze_transcript, extract_entities, load_ner_model, normalize_span_for_ner
 from ..websocket import websocket_manager
 from .context import get_global_prompt_rules, is_pure_chatter, merge_list_field
 from .incidents import create_event_full, dispatch_geocoding_for_event, summarize_event_attachments
@@ -148,10 +148,24 @@ def process_transcript_for_monitor(
 
         strip_commas = getattr(cfg, "ner_strip_commas", True)
         ner_threshold = float(getattr(cfg, "ner_confidence_threshold", 0.0) or 0.0)
+        ner_aggregation = str(getattr(cfg, "ner_aggregation", "first") or "first")
+        suppress_on_noise = bool(getattr(cfg, "ner_suppress_on_noise", True))
+        noise_threshold = float(getattr(cfg, "ner_noise_threshold", 0.5) or 0.5)
         ner_text = normalize_span_for_ner(transcript, strip_commas)
         t0 = time.perf_counter()
         try:
-            entities, raw_output = extract_entities(ner_text, threshold=ner_threshold)
+            analysis = analyze_transcript(
+                ner_text,
+                threshold=ner_threshold,
+                aggregation=ner_aggregation,
+                suppress_ner_on_noise=suppress_on_noise,
+                noise_threshold=noise_threshold,
+            )
+            entities = analysis.get("entities") or {}
+            raw_output = analysis.get("raw_output") or []
+            seq_label = analysis.get("seq_label")
+            seq_score = analysis.get("seq_score")
+            suppressed_by_noise = bool(analysis.get("suppressed_by_noise"))
         except Exception as ex:
             logger.warning(
                 "NER extraction failed for log_entry_id=%s: %s",
@@ -210,6 +224,28 @@ def process_transcript_for_monitor(
         if getattr(cfg, "ner_only", False):
             return
 
+        if suppressed_by_noise:
+            append_pipeline_debug(
+                monitor_id=monitor_id,
+                log_entry_id=log_entry_id,
+                action="local_skip_noise",
+                event_id="",
+                duration_ms=ner_duration_ms,
+                entities=entities,
+                error="",
+                raw_output=raw_output,
+                transcript=transcript,
+                llm_output="Filtered by ModernBERT NOISE_OR_GARBLED classifier",
+                seq_label=seq_label,
+                seq_score=seq_score,
+            )
+            logger.info(
+                "Events: ModernBERT noise classifier skipped log_entry_id=%s score=%s",
+                log_entry_id,
+                seq_score,
+            )
+            return
+
         open_events = list(
             events_db.query(Event)
             .filter(Event.monitor_id == monitor_id, Event.status == "open")
@@ -233,6 +269,8 @@ def process_transcript_for_monitor(
                     "",
                     raw_output,
                     transcript,
+                    seq_label=seq_label,
+                    seq_score=seq_score,
                 )
                 return
             if not has_start_label:
@@ -246,10 +284,12 @@ def process_transcript_for_monitor(
                     "",
                     raw_output,
                     transcript,
+                    seq_label=seq_label,
+                    seq_score=seq_score,
                 )
                 return
 
-        if open_events and is_pure_chatter(transcript, entities):
+        if open_events and ((seq_label == "UNIT_ACKNOWLEDGE" and not entities) or is_pure_chatter(transcript, entities)):
             append_pipeline_debug(
                 monitor_id=monitor_id,
                 log_entry_id=log_entry_id,
@@ -261,6 +301,8 @@ def process_transcript_for_monitor(
                 raw_output=raw_output,
                 transcript=transcript,
                 llm_output="Filtered by zero-token local chatter pre-filter",
+                seq_label=seq_label,
+                seq_score=seq_score,
             )
             logger.info(
                 "Events: local chatter pre-filter skipped transcript=%r log_entry_id=%s",
@@ -355,6 +397,8 @@ def process_transcript_for_monitor(
             recent_spans=recent_spans,
             known_units=getattr(monitor, "known_units", None),
             global_rules=global_rules,
+            seq_label=seq_label,
+            seq_score=seq_score,
         )
 
         action = decision.get("action", "SKIP")
@@ -374,6 +418,8 @@ def process_transcript_for_monitor(
                 raw_output=raw_output,
                 transcript=transcript,
                 llm_output=llm_output,
+                seq_label=seq_label,
+                seq_score=seq_score,
             )
             return
 

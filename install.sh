@@ -378,7 +378,7 @@ fi
 
 # Explicit safety guarantee: Ensure core web runtime is present
 echo "    Verifying core runtime dependencies (uvicorn, fastapi, slowapi, alembic, httpx)..."
-"$UV_CMD" pip install "uvicorn[standard]>=0.30.0" "fastapi>=0.115.0" "slowapi>=0.1.9" "alembic>=1.13.3" "httpx>=0.27.2" "huggingface-hub>=0.23.2,<1.0" "pyyaml>=6.0" --python "$VENV_PY" --quiet
+"$UV_CMD" pip install "uvicorn[standard]>=0.30.0" "fastapi>=0.115.0" "slowapi>=0.1.9" "alembic>=1.13.3" "httpx>=0.27.2" "transformers>=4.48.0" "huggingface-hub>=0.25.0" "pyyaml>=6.0" --python "$VENV_PY" --quiet
 
 
 
@@ -418,7 +418,7 @@ import sys
 from huggingface_hub import snapshot_download
 print("[*] Downloading $HF_REPO...")
 try:
-    snapshot_download(repo_id="$HF_REPO", local_dir="$MODEL_DIR", ignore_patterns=['*.msgpack', '*.h5', '*.ot', '*.onnx'], local_dir_use_symlinks=False)
+    snapshot_download(repo_id="$HF_REPO", local_dir="$MODEL_DIR", ignore_patterns=['*.msgpack', '*.h5', '*.ot', '*.onnx'])
     print("[+] Model download complete!")
 except Exception as e:
     print(f"[!] Model download warning: {e}", file=sys.stderr)
@@ -436,7 +436,7 @@ import sys
 from huggingface_hub import snapshot_download
 print("[*] Downloading $NER_MODEL...")
 try:
-    snapshot_download(repo_id="$NER_MODEL", local_dir="$NER_DIR", ignore_patterns=['*.msgpack', '*.h5', '*.ot'], local_dir_use_symlinks=False)
+    snapshot_download(repo_id="$NER_MODEL", local_dir="$NER_DIR", ignore_patterns=['*.msgpack', '*.h5', '*.ot'])
     print("[+] Incident NER model download complete!")
 except Exception as e:
     print(f"[!] Incident NER model download warning: {e}", file=sys.stderr)

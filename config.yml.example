@@ -85,12 +85,17 @@ events_pipeline:
   enabled: true
   # Run NER + span/entity extraction only, never call the LLM router (saves tokens / reduces noise)
   ner_only: false
-  # Path to NER model folder or Hugging Face repo (e.g. ./models/incident_ner_v1 or xxbubziexx/incident_ner_v1)
+  # Path to NER model folder or Hugging Face repo: Multi-Task ModernBERT (./models/incident_modernbert_multitask),
+  # single-task ModernBERT, or legacy BERT (./models/incident_ner_v1 / xxbubziexx/incident_ner_v1)
   ner_model_path: "./models/incident_ner_v1"
   # Strip commas from span text before NER (recommended: true)
   ner_strip_commas: true
   # Minimum NER confidence to keep an entity (0.0 = disabled)
   ner_confidence_threshold: 0.85
+  # Token-to-word NER aggregation ('first', 'average', 'max') and ModernBERT noise suppression
+  ner_aggregation: "first"
+  ner_suppress_on_noise: true
+  ner_noise_threshold: 0.5
 
   # Auto-close events whose last radio transmission is older than this (seconds). 0 = disabled.
   auto_close_stale_seconds: 3600

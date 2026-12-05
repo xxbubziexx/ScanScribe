@@ -309,6 +309,11 @@ class EventsPipelineConfig(BaseModel):
     ner_strip_commas: bool = True
     # Minimum per-span confidence score (0.0–1.0) to keep an NER entity. 0.0 = disabled.
     ner_confidence_threshold: float = 0.85
+    # Subword-to-word probability aggregation strategy for token NER ('first', 'average', 'max')
+    ner_aggregation: Literal["first", "average", "max"] = "first"
+    # Suppress NER extraction when Multi-Task ModernBERT classifies transmission as NOISE_OR_GARBLED
+    ner_suppress_on_noise: bool = True
+    ner_noise_threshold: float = 0.5
     # Auto-close open events when no new span has been attached for this many seconds. 0 = disable.
     auto_close_stale_seconds: int = 0
     # IANA timezone for naive LogEntry.timestamp values (e.g. America/Chicago). Queue ingest uses naive

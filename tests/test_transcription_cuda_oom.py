@@ -243,16 +243,17 @@ def test_ner_uses_cpu_when_configured_cpu(monkeypatch):
     from app.config import get_settings
 
     monkeypatch.setattr(get_settings().config.model, "device", "cpu")
+    monkeypatch.setattr(get_settings().config.events_pipeline, "ner_device", None)
     monkeypatch.setattr(
         ner_service, "_resolve_ner_target", lambda path: "org/incident_ner_v1"
     )
 
-    with patch("app.services.ner_service.pipeline") as pipe, patch(
+    with patch("app.services.ner_service.UnifiedNerPredictor") as predictor_cls, patch(
         "app.services.ner_service.torch.backends.mps.is_available", return_value=False
     ):
         assert ner_service.load_ner_model("ignored") is True
 
-    assert pipe.call_args.kwargs["device"] == -1, "NER must stay off the GPU"
+    assert predictor_cls.call_args.kwargs["device"] == "cpu", "NER must stay off the GPU"
 
 
 def test_ner_uses_gpu_when_configured_cuda(monkeypatch):
@@ -260,16 +261,17 @@ def test_ner_uses_gpu_when_configured_cuda(monkeypatch):
     from app.config import get_settings
 
     monkeypatch.setattr(get_settings().config.model, "device", "cuda")
+    monkeypatch.setattr(get_settings().config.events_pipeline, "ner_device", None)
     monkeypatch.setattr(
         ner_service, "_resolve_ner_target", lambda path: "org/incident_ner_v1"
     )
 
-    with patch("app.services.ner_service.pipeline") as pipe, patch(
+    with patch("app.services.ner_service.UnifiedNerPredictor") as predictor_cls, patch(
         "app.services.ner_service.torch.cuda.is_available", return_value=True
     ):
         assert ner_service.load_ner_model("ignored") is True
 
-    assert pipe.call_args.kwargs["device"] == 0
+    assert predictor_cls.call_args.kwargs["device"] == "cuda"
 
 
 def test_ner_uses_custom_ner_device_when_configured(monkeypatch):
@@ -283,9 +285,9 @@ def test_ner_uses_custom_ner_device_when_configured(monkeypatch):
         ner_service, "_resolve_ner_target", lambda path: "org/incident_ner_v1"
     )
 
-    with patch("app.services.ner_service.pipeline") as pipe, patch(
+    with patch("app.services.ner_service.UnifiedNerPredictor") as predictor_cls, patch(
         "app.services.ner_service.torch.cuda.is_available", return_value=True
     ):
         assert ner_service.load_ner_model("ignored") is True
 
-    assert pipe.call_args.kwargs["device"] == -1, "NER must honor events_pipeline.ner_device"
+    assert predictor_cls.call_args.kwargs["device"] == "cpu", "NER must honor events_pipeline.ner_device"

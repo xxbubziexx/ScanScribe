@@ -8,7 +8,7 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
 
 - **Active Development Branch:** `snapshot` (ahead of release branch `main`; commit all changes to `snapshot` only — see [`AGENTS.md`](file:///a:/Scanscribe_Projects/scanscribe/AGENTS.md)).
 - **Runtime & Database:** Unified SQLite DB (`data/scanscribe.db`, `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`), managed via Alembic ([`alembic/versions/`](file:///a:/Scanscribe_Projects/scanscribe/alembic/versions/)). Live Ubuntu node runs inside Docker with `./app` bind-mounted (`scanscribe restart` picks up app code edits).
-- **Audio & Intelligence Pipelines:** Local Whisper ASR (`xxbubziexx/scanscribe-public-safety-radio-v1.0.0` default, or `openai/whisper-small`), local NER (`xxbubziexx/incident_ner_v1`), optional OpenRouter LLM incident routing, and hardened NER-only mode (`events_pipeline.ner_only: true`).
+- **Audio & Intelligence Pipelines:** Local Whisper ASR (`xxbubziexx/scanscribe-public-safety-radio-v1.0.0` default, or `openai/whisper-small`), Multi-Task ModernBERT (`ModernBertForMultiTask`) + single-task ModernBERT / legacy BERT NER (`events_pipeline.ner_model_path`), optional OpenRouter LLM incident routing, and hardened NER-only mode (`events_pipeline.ner_only: true`).
 - **Frontend:** React + Vite + Tailwind compiled into [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
 
 ---
@@ -54,3 +54,20 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **189 passed** (`31.38s`).
 - **Next Tasks / Unfinished Work:**
   - Promote `snapshot` → `main` so public installer scripts (`main` branch one-liners) serve the new ASR model defaults when ready.
+
+### 2026-12-05 | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed (Multi-Task ModernBERT NER & Sequence Classification Support):**
+  - Added [`ner_multitask_model.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/ner_multitask_model.py) (`ModernBertForMultiTask`, `ModernBertMultiTaskConfig`, `MultiTaskTokenSeqOutput`, `CANONICAL_NER_ENTITY_TYPES`, `CANONICAL_SEQ_LABELS`) matching `A:\Scanscribe_Projects\NLP\multitask_model.py` weight keys and `-100` head loss masking cleanly, with graceful top-level `ImportError` guards.
+  - Upgraded [`ner_service.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/ner_service.py) with `UnifiedNerPredictor` and `analyze_transcript()` supporting Multi-Task ModernBERT (`NER` + 6-class `seq_label`), single-task ModernBERT, and legacy WordPiece BERT checkpoints via byte-level BPE offset whole-word grouping, outer-punctuation trimming, `NOISE_OR_GARBLED` suppression, and strict requested-model resolution (`_resolve_ner_target`).
+  - Wired `seq_label` / `seq_score` / noise-suppression settings across [`app/config.py`](file:///a:/Scanscribe_Projects/scanscribe/app/config.py#L310-L316), [`config.yml.example`](file:///a:/Scanscribe_Projects/scanscribe/config.yml.example), [`pipeline.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events/pipeline.py), [`events_router_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events_router_engine.py), [`events_debug.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events_debug.py), and [`admin_router.py`](file:///a:/Scanscribe_Projects/scanscribe/app/routes/events/admin_router.py) (`model_type`, `is_multitask`, `seq_labels`).
+  - Updated dependencies to `transformers>=4.48.0` and `huggingface-hub>=0.25.0` across [`requirements.txt`](file:///a:/Scanscribe_Projects/scanscribe/requirements.txt), [`pyproject.toml`](file:///a:/Scanscribe_Projects/scanscribe/pyproject.toml), [`docker/requirements.cpu.example`](file:///a:/Scanscribe_Projects/scanscribe/docker/requirements.cpu.example), [`docker/requirements.gpu.example`](file:///a:/Scanscribe_Projects/scanscribe/docker/requirements.gpu.example), [`install.ps1`](file:///a:/Scanscribe_Projects/scanscribe/install.ps1), and [`install.sh`](file:///a:/Scanscribe_Projects/scanscribe/install.sh) (removed deprecated `local_dir_use_symlinks=False` from `snapshot_download`), and upgraded local `.venv` (`transformers 5.26.0`, `huggingface-hub 2.6.0`).
+  - Added [`tests/test_modernbert_ner.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_modernbert_ner.py) and updated mocks in [`tests/test_ner_only_mode.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_ner_only_mode.py) and [`tests/test_transcription_cuda_oom.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_transcription_cuda_oom.py).
+- **Live Ubuntu Ingestion Impact:**
+  - Notice: Ubuntu live Docker image will need a rebuild (`scanscribe update` -> `docker compose up -d --build`) to upgrade `transformers` from `4.46.3` to `>=4.48.0` when deploying a ModernBERT NER checkpoint. Legacy BERT checkpoints continue working on both.
+- **Verification Performed:**
+  - Real `.venv` PyTorch + `transformers 5.26.0` `ModernBertForMultiTask` forward/loss check: **OK**.
+  - `install.ps1` AST parse & `install.sh` `bash -n`: **OK**.
+  - `.venv\Scripts\python.exe -m pytest tests/test_modernbert_ner.py tests/test_ner_only_mode.py tests/test_transcription_cuda_oom.py -v`: **35 passed** (`2.45s`).
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **195 passed** (`29.47s`).
+- **Next Tasks / Unfinished Work:**
+  - Train/point `events_pipeline.ner_model_path` to the trained `incident_modernbert_multitask` checkpoint when ready and rebuild Ubuntu container via `scanscribe update` so `transformers>=4.48.0` is installed inside the container.

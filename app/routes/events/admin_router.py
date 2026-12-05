@@ -12,7 +12,7 @@ from ...models.user import User
 from ...services.events_debug import clear_all as clear_debug_all, get_recent as get_debug_recent
 from ...services.events_router_engine import OpenRouterRateLimitManager
 from ...services.events_worker import is_events_pipeline_active
-from ...services.ner_service import ENTITY_LABELS, is_loaded
+from ...services.ner_service import ENTITY_LABELS, SEQ_LABELS, get_model_metadata, is_loaded
 from ..auth import get_current_active_user, get_current_admin_user
 
 router = APIRouter()
@@ -26,8 +26,8 @@ class GlobalRulesUpdate(BaseModel):
 async def ner_labels(
     current_user: User = Depends(get_current_active_user),
 ):
-    """Supported NER labels for Start event by label."""
-    return {"labels": sorted(ENTITY_LABELS)}
+    """Supported NER entity labels and sequence classification classes."""
+    return {"labels": sorted(ENTITY_LABELS), "seq_labels": sorted(SEQ_LABELS)}
 
 
 @router.get("/debug")
@@ -65,10 +65,14 @@ async def events_llm_status(
             "message": "Events pipeline disabled",
         }
     if is_loaded():
+        meta = get_model_metadata()
         return {
             "enabled": True,
             "ner_only": ner_only,
             "ner_model_path": cfg.ner_model_path,
+            "model_type": meta.get("model_type"),
+            "is_multitask": bool(meta.get("is_multitask")),
+            "seq_labels": meta.get("seq_labels") or [],
             "status": "ok",
         }
     return {

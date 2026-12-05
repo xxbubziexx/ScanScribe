@@ -468,6 +468,8 @@ def build_user_prompt(
     open_incidents: Optional[List[Dict[str, Any]]] = None,
     recent_spans: Optional[List[Union[str, Dict[str, Any]]]] = None,
     known_units: Optional[str] = None,
+    seq_label: Optional[str] = None,
+    seq_score: Optional[float] = None,
 ) -> str:
     """Build the single-pass prompt context."""
     user_content: List[str] = [
@@ -531,11 +533,19 @@ def build_user_prompt(
     else:
         user_content.append("Recent Channel Transmissions: None (Channel was quiet)")
 
-    user_content.append(
+    current_block = (
         f">>> CURRENT TRANSMISSION TO EVALUATE <<<\n"
         f"Talkgroup: {talkgroup or 'Unknown'}\n"
         f"Transcript: \"{transcript}\""
     )
+    if seq_label:
+        if seq_score is not None:
+            current_block += (
+                f"\nTransmission Classification (ModernBERT): {seq_label} ({seq_score * 100:.0f}%)"
+            )
+        else:
+            current_block += f"\nTransmission Classification (ModernBERT): {seq_label}"
+    user_content.append(current_block)
 
     if entities:
         ent_lines = []
@@ -564,6 +574,8 @@ class EventsRouter:
         recent_spans: Optional[List[Union[str, Dict[str, Any]]]] = None,
         known_units: Optional[str] = None,
         global_rules: Optional[str] = None,
+        seq_label: Optional[str] = None,
+        seq_score: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Synchronously evaluate transcript and return routing decision."""
         settings = get_settings()
@@ -624,6 +636,8 @@ class EventsRouter:
             open_incidents=open_incidents,
             recent_spans=recent_spans,
             known_units=known_units,
+            seq_label=seq_label,
+            seq_score=seq_score,
         )
 
         url = f"{base_url.rstrip('/')}/chat/completions"

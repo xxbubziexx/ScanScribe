@@ -530,7 +530,7 @@ if (Test-Path $pyprojectFile) {
 
 # Explicit safety guarantee: Ensure core web runtime is present
 Write-Host "    Verifying core runtime dependencies (uvicorn, fastapi, slowapi, alembic, httpx)..."
-& $uvExe pip install "uvicorn[standard]>=0.30.0" "fastapi>=0.115.0" "slowapi>=0.1.9" "alembic>=1.13.3" "httpx>=0.27.2" "huggingface-hub>=0.23.2,<1.0" "pyyaml>=6.0" --python $venvPython --quiet
+& $uvExe pip install "uvicorn[standard]>=0.30.0" "fastapi>=0.115.0" "slowapi>=0.1.9" "alembic>=1.13.3" "httpx>=0.27.2" "transformers>=4.48.0" "huggingface-hub>=0.25.0" "pyyaml>=6.0" --python $venvPython --quiet
 
 
 
@@ -586,8 +586,7 @@ try:
     snapshot_download(
         repo_id=repo_id,
         local_dir=target_dir,
-        ignore_patterns=['*.msgpack', '*.h5', '*.ot', '*.onnx'],
-        local_dir_use_symlinks=False
+        ignore_patterns=['*.msgpack', '*.h5', '*.ot', '*.onnx']
     )
     print('[+] Model download complete!')
 except Exception as e:
@@ -617,8 +616,7 @@ try:
     snapshot_download(
         repo_id=repo_id,
         local_dir=target_dir,
-        ignore_patterns=['*.msgpack', '*.h5', '*.ot'],
-        local_dir_use_symlinks=False
+        ignore_patterns=['*.msgpack', '*.h5', '*.ot']
     )
     print('[+] Incident NER model download complete!')
 except Exception as e:
