@@ -1,6 +1,7 @@
 import { type ChangeEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/context/ToastContext'
+import { InfoTooltip } from '@/components/ui/InfoTooltip'
 import { errorMessage } from '@/types/api'
 import {
   settingsApi,
@@ -276,6 +277,11 @@ export function MetadataSettingsPanel() {
               <span className="rounded-sm border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-emerald-300">
                 Hot Reload
               </span>
+              <InfoTooltip
+                label="Info: Hot Reload & Storage"
+                title="Hot Reload & Read-Only Audio"
+                content="Saving writes this config to SQLite (system_settings) and reloads the parser immediately with no Whisper or CUDA restart. ScanScribe only reads metadata from incoming files and stores results in SQLite — it never modifies audio files."
+              />
               {dirty ? (
                 <span className="rounded-sm border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
                   Unsaved changes
@@ -315,7 +321,14 @@ export function MetadataSettingsPanel() {
       <section className="ss-settings-panel rounded-xl border border-white/10 bg-white/[0.02] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">Live Sample Tester</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-semibold text-slate-100">Live Sample Tester</h3>
+              <InfoTooltip
+                label="Info: Live Sample Tester"
+                title="Dry-Run Extraction Preview"
+                content="Runs your current unsaved draft profiles and field policies against the backend extractor without saving config or writing to the database."
+              />
+            </div>
             <p className="text-xs text-gray-400">
               Test your unsaved profiles and field toggles against a sample recording or filename string before saving.
             </p>
@@ -339,9 +352,16 @@ export function MetadataSettingsPanel() {
 
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-[16rem] flex-1">
-            <label className="ss-form-label" htmlFor="meta-test-filename">
-              Sample Filename
-            </label>
+            <div className="mb-1 flex items-center gap-1.5">
+              <label className="ss-form-label mb-0" htmlFor="meta-test-filename">
+                Sample Filename
+              </label>
+              <InfoTooltip
+                label="Info: Sample Filename"
+                title="Filename Template Matching"
+                content="Matches against the filename stem (without extension) unless your filename template includes an explicit extension like .mp3 or .wav."
+              />
+            </div>
             <input
               id="meta-test-filename"
               type="text"
@@ -352,9 +372,16 @@ export function MetadataSettingsPanel() {
             />
           </div>
           <div>
-            <label className="ss-form-label" htmlFor="meta-test-file">
-              Audio File (Optional)
-            </label>
+            <div className="mb-1 flex items-center gap-1.5">
+              <label className="ss-form-label mb-0" htmlFor="meta-test-file">
+                Audio File (Optional)
+              </label>
+              <InfoTooltip
+                label="Info: Audio File Upload"
+                title="Embedded Binary & ID3 Inspection"
+                content="Upload a real .mp3 or .wav file (max 25 MB) to inspect embedded ProScan/Scanner_Controller binary pros chunks and ID3/RIFF container tags alongside the filename. Discarded immediately after testing."
+              />
+            </div>
             <input
               id="meta-test-file"
               type="file"
@@ -395,8 +422,13 @@ export function MetadataSettingsPanel() {
         {testResult ? (
           <div className="mt-4 grid gap-3 lg:grid-cols-3">
             <div className="rounded-sm border border-white/10 bg-black/30 p-3">
-              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                1. Matched Profile
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                <span>1. Matched Profile</span>
+                <InfoTooltip
+                  label="Info: Matched Profile"
+                  title="Matched Profile & Canonical Fields"
+                  content="First enabled recorder profile whose match condition succeeded, plus all canonical fields merged across its enabled sources before Field Policy filtering."
+                />
               </div>
               <div className="text-xs font-semibold text-sky-300">
                 {testResult.matched_profile_name ?? 'None (Fallback)'}
@@ -413,8 +445,13 @@ export function MetadataSettingsPanel() {
             </div>
 
             <div className="rounded-sm border border-white/10 bg-black/30 p-3">
-              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                2. Raw Sources Found
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                <span>2. Raw Sources Found</span>
+                <InfoTooltip
+                  label="Info: Raw Sources Found"
+                  title="Unmerged Per-Source Extraction"
+                  content="Shows raw extracted fields found separately in binary pros chunks, Mutagen ID3/WAV tags, and filename template matching — useful for diagnosing missing tags or regex mismatches."
+                />
               </div>
               <pre className="max-h-56 overflow-auto font-mono text-[11px] text-amber-200/90">
                 {JSON.stringify(testResult.raw_sources, null, 2)}
@@ -422,8 +459,13 @@ export function MetadataSettingsPanel() {
             </div>
 
             <div className="rounded-sm border border-white/10 bg-black/30 p-3">
-              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-                3. Final DB Record Preview
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                <span>3. Final DB Record Preview</span>
+                <InfoTooltip
+                  label="Info: Final DB Record Preview"
+                  title="SQLite Persistence Preview"
+                  content="Exact indexed columns and opt-in extra_metadata JSON that will be written to log_entries after applying your current Store in DB field toggles."
+                />
               </div>
               <pre className="max-h-56 overflow-auto font-mono text-[11px] text-emerald-300">
                 {JSON.stringify(testResult.db_preview, null, 2)}
@@ -437,7 +479,14 @@ export function MetadataSettingsPanel() {
       <section className="ss-settings-panel rounded-xl border border-white/10 bg-white/[0.02] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">Recorder Profiles (Ordered Top-to-Bottom)</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-semibold text-slate-100">Recorder Profiles (Ordered Top-to-Bottom)</h3>
+              <InfoTooltip
+                label="Info: Recorder Profiles"
+                title="Priority Order"
+                content="Profiles are evaluated top-to-bottom and the first enabled match wins. Place specific rules (has binary pros chunk, filename regex) above catch-all 'Always match' fallback profiles."
+              />
+            </div>
             <p className="text-xs text-gray-400">
               ScanScribe evaluates enabled profiles in order and uses the first matching profile.
             </p>
@@ -539,9 +588,16 @@ export function MetadataSettingsPanel() {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="ss-form-label" htmlFor="prof-match-mode">
-                    Match Condition
-                  </label>
+                  <div className="mb-1 flex items-center gap-1.5">
+                    <label className="ss-form-label mb-0" htmlFor="prof-match-mode">
+                      Match Condition
+                    </label>
+                    <InfoTooltip
+                      label="Info: Match Condition"
+                      title="When This Profile Applies"
+                      content="has_pros detects ProScan / Scanner_Controller binary pros chunks; filename_regex tests a Python regex against the filename (e.g. SDRTrunk _TO_..._FROM_...); always acts as a catch-all fallback."
+                    />
+                  </div>
                   <select
                     id="prof-match-mode"
                     className="ss-select h-8 text-xs"
@@ -559,9 +615,16 @@ export function MetadataSettingsPanel() {
                 </div>
 
                 <div>
-                  <label className="ss-form-label" htmlFor="prof-match-pattern">
-                    Match Regex
-                  </label>
+                  <div className="mb-1 flex items-center gap-1.5">
+                    <label className="ss-form-label mb-0" htmlFor="prof-match-pattern">
+                      Match Regex
+                    </label>
+                    <InfoTooltip
+                      label="Info: Match Regex"
+                      title="Filename Filter Pattern"
+                      content="Standard Python regex searched against the incoming filename. Only active when Match Condition is set to 'Filename matches regex'."
+                    />
+                  </div>
                   <input
                     id="prof-match-pattern"
                     type="text"
@@ -575,7 +638,14 @@ export function MetadataSettingsPanel() {
               </div>
 
               <div>
-                <span className="ss-form-label block">Enabled Sources (Precedence Order)</span>
+                <div className="mb-1 flex items-center gap-1.5">
+                  <span className="ss-form-label mb-0">Enabled Sources (Precedence Order)</span>
+                  <InfoTooltip
+                    label="Info: Enabled Sources"
+                    title="Source Merge Precedence"
+                    content="Reads selected sources (binary pros chunk, Mutagen ID3/WAV container tags, filename template). Earlier sources in the list take priority; later sources fill in any missing fields."
+                  />
+                </div>
                 <div className="flex flex-wrap gap-3 text-xs text-slate-300">
                   {(['pros', 'tags', 'filename'] as MetadataSourceKind[]).map((src) => (
                     <label key={src} className="flex items-center gap-1.5 cursor-pointer">
@@ -594,9 +664,16 @@ export function MetadataSettingsPanel() {
               </div>
 
               <div>
-                <label className="ss-form-label" htmlFor="prof-fn-tpl">
-                  Filename Placeholder Template
-                </label>
+                <div className="mb-1 flex items-center gap-1.5">
+                  <label className="ss-form-label mb-0" htmlFor="prof-fn-tpl">
+                    Filename Placeholder Template
+                  </label>
+                  <InfoTooltip
+                    label="Info: Filename Placeholder Template"
+                    title="Placeholder Parser"
+                    content="Accepts both ScanScribe {token} placeholders and ProScan %XX Engine A specifiers, compiled longest-first into capture groups. Click any chip below to insert it into the template."
+                  />
+                </div>
                 <input
                   id="prof-fn-tpl"
                   type="text"
@@ -642,9 +719,16 @@ export function MetadataSettingsPanel() {
               </div>
 
               <div>
-                <label className="ss-form-label" htmlFor="prof-tg-tpl">
-                  Talkgroup Display Template (Optional — blank preserves legacy Monitor compatibility)
-                </label>
+                <div className="mb-1 flex items-center gap-1.5">
+                  <label className="ss-form-label mb-0" htmlFor="prof-tg-tpl">
+                    Talkgroup Display Template (Optional — blank preserves legacy Monitor compatibility)
+                  </label>
+                  <InfoTooltip
+                    label="Info: Talkgroup Display Template"
+                    title="Override Talkgroup Column"
+                    content="Leave blank to keep standard TIT2 / filename channel extraction so existing Monitors keep matching unchanged. Setting a template (e.g. {system} - {channel}) overrides log_entries.talkgroup for this profile."
+                  />
+                </div>
                 <input
                   id="prof-tg-tpl"
                   type="text"
@@ -663,12 +747,24 @@ export function MetadataSettingsPanel() {
       <section className="ss-settings-panel rounded-xl border border-white/10 bg-white/[0.02] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">Field Storage &amp; Routing Policy</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-semibold text-slate-100">Field Storage &amp; Routing Policy</h3>
+              <InfoTooltip
+                label="Info: Field Policy Behavior"
+                title="Linked Field Toggles"
+                content="Unchecking 'Store in DB' automatically clears Show in UI, Export CSV, and Events LLM for that field. Checking any downstream toggle automatically turns 'Store in DB' on."
+              />
+            </div>
             <p className="text-xs text-gray-400">
               Choose which recorder fields ScanScribe stores in SQLite, shows in tables, includes in CSV exports, or passes into the Events LLM prompt.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            <InfoTooltip
+              label="Info: Policy Presets"
+              title="Policy Matrix Presets"
+              content="Minimal: stores & shows Radio ID, Alias, and System. Digital Trunking: keeps all 5 indexed core columns plus Digital Status, Tone, and DMR Slot. Full Telemetry: stores, shows, and exports all 22 fields and sends core fields to the Events LLM."
+            />
             {([
               ['minimal', 'Minimal (UID + System)'],
               ['trunking', 'Digital Trunking'],
@@ -696,12 +792,66 @@ export function MetadataSettingsPanel() {
             <thead className="border-b border-white/10 bg-black/40 text-[10px] uppercase tracking-wider text-gray-400">
               <tr>
                 <th className="px-3 py-2">Field</th>
-                <th className="px-3 py-2">Tier</th>
-                <th className="px-3 py-2">Sources / Specifiers</th>
-                <th className="px-3 py-2 text-center">Store in DB</th>
-                <th className="px-3 py-2 text-center">Show in UI</th>
-                <th className="px-3 py-2 text-center">Export CSV</th>
-                <th className="px-3 py-2 text-center">Events LLM</th>
+                <th className="px-3 py-2">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Tier</span>
+                    <InfoTooltip
+                      label="Info: Tier"
+                      title="Storage Tier"
+                      content="Indexed Col writes to a dedicated indexed SQLite column on log_entries for fast search/filtering. Opt-in JSON stores inside log_entries.extra_metadata only when Store in DB is checked."
+                    />
+                  </span>
+                </th>
+                <th className="px-3 py-2">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Sources / Specifiers</span>
+                    <InfoTooltip
+                      label="Info: Sources / Specifiers"
+                      title="Field Mappings"
+                      content="Shows the ScanScribe {placeholder} token, ProScan/Scanner_Controller binary pros key (pros:Key), and ProScan Engine A %XX specifiers mapped to this canonical field."
+                    />
+                  </span>
+                </th>
+                <th className="px-3 py-2 text-center">
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Store in DB</span>
+                    <InfoTooltip
+                      label="Info: Store in DB"
+                      title="Persist to SQLite"
+                      content="Saves this field to log_entries when audio is ingested. Required before Show in UI, Export CSV, or Events LLM can be enabled."
+                    />
+                  </span>
+                </th>
+                <th className="px-3 py-2 text-center">
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Show in UI</span>
+                    <InfoTooltip
+                      label="Info: Show in UI"
+                      title="Display in Application Views"
+                      content="Exposes this field in Transmissions, Search, Live Feed, and Entity Classification API responses and row badges/details."
+                    />
+                  </span>
+                </th>
+                <th className="px-3 py-2 text-center">
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Export CSV</span>
+                    <InfoTooltip
+                      label="Info: Export CSV"
+                      title="Include in Exports"
+                      content="Appends this field as a column in Transmissions CSV exports (/api/logs/export) and Bulk Audio ZIP metadata.csv files."
+                    />
+                  </span>
+                </th>
+                <th className="px-3 py-2 text-center">
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Events LLM</span>
+                    <InfoTooltip
+                      label="Info: Events LLM"
+                      title="Pass to Events Router Prompt"
+                      content="Injects this field into the Events LLM Router prompt (Radio Metadata: key=value) so the model can correlate units across talkgroups. Keep selective to avoid prompt bloat."
+                    />
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">

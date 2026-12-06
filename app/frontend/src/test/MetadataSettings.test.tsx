@@ -141,4 +141,37 @@ describe('MetadataSettingsPanel', () => {
     expect(await screen.findByText('1. Matched Profile')).toBeInTheDocument()
     expect(await screen.findByText('id=sdrtrunk')).toBeInTheDocument()
   })
+
+  it('opens and dismisses information tooltips across metadata settings sections', async () => {
+    const baseResp = makeSampleResponse()
+    vi.mocked(settingsApi.getMetadataConfig).mockResolvedValue(baseResp)
+
+    wrap(<MetadataSettingsPanel />)
+    expect(await screen.findByText('SDRTrunk Digital')).toBeInTheDocument()
+
+    // Hover/click Hot Reload & Storage tooltip
+    const hotReloadBtn = screen.getByRole('button', { name: 'Info: Hot Reload & Storage' })
+    fireEvent.mouseEnter(hotReloadBtn)
+    const tip1 = screen.getByRole('tooltip')
+    expect(tip1).toHaveTextContent(/Hot Reload & Read-Only Audio/i)
+    expect(tip1).toHaveTextContent(/never modifies audio files/i)
+
+    // Mouse leave closes unpinned hover tooltip
+    fireEvent.mouseLeave(hotReloadBtn)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Click pins Events LLM tooltip open, Escape dismisses it
+    const llmBtn = screen.getByRole('button', { name: 'Info: Events LLM' })
+    fireEvent.click(llmBtn)
+    const tip2 = screen.getByRole('tooltip')
+    expect(tip2).toHaveTextContent(/Radio Metadata: key=value/i)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Focus opens Recorder Profiles tooltip cleanly
+    const profilesBtn = screen.getByRole('button', { name: 'Info: Recorder Profiles' })
+    fireEvent.focus(profilesBtn)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/evaluated top-to-bottom/i)
+  })
 })
