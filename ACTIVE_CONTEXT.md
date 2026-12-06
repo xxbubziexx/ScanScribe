@@ -140,3 +140,18 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **229 passed** (`27.88s`).
   - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 1.40s`), updating `app/frontend/dist/`.
   - Vitest (`MetadataSettings.test.tsx`, `DatabaseDashboard.test.tsx`, `App.test.tsx`, `TopNav.test.tsx`, `Notifications.test.tsx`, `AppLayout.test.tsx`, `AdminMobileRestriction.test.tsx`): **7 test files passed (33 tests passed)**.
+
+### 2026-12-06 (Metadata Settings Tooltips & Intel Agent ModernBERT/Metadata Tooling) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Settings File Metadata Tooltips (`27138b5`):** Added reusable portal-positioned [`InfoTooltip.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/components/ui/InfoTooltip.tsx) (`hover`, `focus`, click-pin, `Escape`/outside dismiss) and wired contextual `?` help tooltips across all sections and policy columns of [`MetadataSettingsPanel.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/pages/Settings/MetadataSettingsPanel.tsx), extending [`MetadataSettings.test.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/test/MetadataSettings.test.tsx) and rebuilding `app/frontend/dist/`.
+  - **Intel Agent Context & Formatter ([`chat_context.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/chat_context.py)):** Switched deleted-row predicates to `LogEntry.is_deleted.is_not(True)`, enriched `format_tx_line` with `Sys`, `TGID`, `Freq`, `RID` (+ alias), `send_to_llm=True` extra telemetry, and ModernBERT `CLS: <label> <score>% [NOISE-SUPPRESSED]`; updated `build_agent_context_block` to report active radio systems, unique radio IDs, and ModernBERT classification breakdowns; updated `AGENT_TOOL_RULES` with ModernBERT & hardware metadata guidance.
+  - **Intel Agent Tools ([`agent_tools.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/agent_tools.py)):**
+    - Added 2 new tools in `TOOL_REGISTRY` (Gemini + OpenAI schema compliant): **`query_classified_transmissions`** (filter/summarize by ModernBERT `seq_label`, `min_seq_score`, `exclude_noise`, `talkgroup`, `radio_id`, `system_name`, with inline NER summary) and **`get_transmission_details`** (full TX dossier: core + `extra_metadata`, ModernBERT score/noise flag, per-entity NER confidence spans, linked incidents).
+    - Upgraded all existing tools (`scope_time_range`, `search_transcripts`, `get_surrounding_transmissions`, `get_incident_records`, `get_talkgroup_activity`, `get_radio_activity`, `lookup_ner_entities`, `scope_incident_audio`) with ModernBERT sequence/confidence/noise filtering & inline tags, hardware radio/system/TGID metadata filters, correlated spoken `UNIT` NER lookup inside `get_radio_activity`, and `_not_deleted()` predicates.
+- **Live Ubuntu Ingestion Impact:**
+  - Read-only Intel tools require zero schema migrations beyond `d4f9a2b81c03` (`c3e8f1a29b41` + `d4f9a2b81c03` remain prerequisite). Tools handle missing `SpanStore` or `radio_id` values gracefully.
+- **Verification Performed:**
+  - Frontend build (`npm.cmd --prefix app/frontend run build`): `tsc -b && vite build` passed (`built in 1.48s`).
+  - Frontend Vitest (`7` files including tooltip tests in `MetadataSettings.test.tsx`): **7 test files passed (34 tests passed)**.
+  - `.venv\Scripts\python.exe -m pytest tests/test_agent_tools.py tests/test_chat.py tests/test_chat_agent_stream.py tests/test_metadata_engine.py -v`: **46 passed**.
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **232 passed** (`27.90s`).

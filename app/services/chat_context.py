@@ -5,9 +5,12 @@ from typing import List, Optional, Tuple, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
 
+from ..models.event import SpanStore
 from ..models.log_entry import LogEntry
 from ..schemas.chat import ChatTimeScope
+from ..schemas.metadata import FileMetadataConfig
 from ..config import get_settings
+from .metadata_engine import build_llm_metadata_context
 
 
 ASR_FALLIBILITY_RULES = (
@@ -37,16 +40,21 @@ AGENT_TOOL_RULES = (
     "3. OUT-OF-SCOPE INQUIRIES: Only query tools for inquiries related to radio intelligence, SDR logs, scanner traffic, and system operations. "
     "Politely decline requests that are completely outside the domain of radio scanner intelligence.\n\n"
     "TOOL DESCRIPTIONS:\n"
-    "- scope_time_range: Sets and locks the active time window and verifies log counts in that window.\n"
+    "- scope_time_range: Sets and locks the active time window and verifies log counts, active radio systems, unique radio IDs, and ModernBERT classifications.\n"
+    "- query_classified_transmissions: Filter or summarize transmissions by ModernBERT sequence class (`INITIAL_DISPATCH`, `DISPATCH_TO_UNIT`, `DISPATCH_ACKNOWLEDGE`, `UNIT_TO_DISPATCH`, `UNIT_ACKNOWLEDGE`, `UNIT_TO_UNIT`, `NOISE_OR_GARBLED`), exclude noise, filter by min confidence / talkgroup / radio_id / system_name, and see inline NER tags.\n"
     "- lookup_ner_entities: PRIMARY tool when asked about specific emergency units (e.g. 'What did unit 112 do at 3pm?'), "
-    "street addresses or locations (e.g. 'What happened at 1155 walton dr yesterday?'), or incident call types. Queries the NER pipeline extractions "
-    "and returns a chronological event timeline with linked [TX-<id>] transmissions.\n"
-    "- search_transcripts: keyword search over transcripts within the established time scope.\n"
-    "- get_surrounding_transmissions: pull the conversation before and after a specific [TX-<id>] to corroborate or disambiguate it.\n"
-    "- get_incident_records: query incidents already classified by the pipeline (type, location, units, status).\n"
-    "- get_talkgroup_activity: see which talkgroups were active in the scoped window.\n"
-    "- get_radio_activity: inspect cross-talkgroup activity by hardware radio/unit ID or list top active radio IDs.\n"
+    "street addresses or locations (e.g. 'What happened at 1155 walton dr yesterday?'), or incident call types. Queries NER extractions with per-entity confidence %, ModernBERT classification, and hardware radio IDs.\n"
+    "- search_transcripts: keyword search over transcripts within the established time scope (supports talkgroup, radio_id, system_name, tgid, seq_label, and exclude_noise filters).\n"
+    "- get_surrounding_transmissions: pull the conversation before and after a specific [TX-<id>] (optionally filtered to same talkgroup or same hardware radio_id) to corroborate or disambiguate it.\n"
+    "- get_incident_records: query incidents already classified by the pipeline (type, location, units, status, linked radio IDs, and systems).\n"
+    "- get_talkgroup_activity: see which talkgroups were active in the scoped window, along with radio system, TGID, and unique radio ID counts.\n"
+    "- get_radio_activity: inspect cross-talkgroup activity by hardware radio/unit ID or alias (including correlated spoken UNITs from NER), or list top active radio IDs.\n"
+    "- get_transmission_details: deep-inspect a single [TX-<id>] for full hardware radio metadata (including extra_metadata telemetry like tone/RSSI/site/slot), ModernBERT classification, per-entity NER confidence spans, and linked incidents.\n"
     "- scope_incident_audio: stage a chronological sequence of transmission IDs for an incident into the operator audio deck.\n\n"
+    "MODERNBERT & RADIO METADATA GUIDANCE:\n"
+    "- ModernBERT sequence classes distinguish call structure: `INITIAL_DISPATCH` (new call-out), `DISPATCH_TO_UNIT` / `UNIT_TO_DISPATCH` / `UNIT_TO_UNIT` (active tactical traffic), `*_ACKNOWLEDGE` (brief copies/10-4), and `NOISE_OR_GARBLED` (static/ASR noise).\n"
+    "- When asked for new dispatches, initial call-outs, or to filter out noise/garbled static, call `query_classified_transmissions` (e.g. `seq_label='INITIAL_DISPATCH'` or `exclude_noise=True`). Treat `NOISE_OR_GARBLED` or `[NOISE-SUPPRESSED]` rows skeptically unless corroborated.\n"
+    "- `RID`, `radio_alias`, `Sys` (system_name), `TGID`, `Freq`, and extra telemetry come directly from control-channel / recorder metadata rather than Whisper speech recognition — unlike spoken numbers in ASR, hardware `RID` is deterministic and reliable for tracking the same physical radio across talkgroups via `get_radio_activity`.\n\n"
     "Search strategy:\n"
     "1. When time is present in prompt, call scope_time_range first to lock the requested time frame.\n"
     "2. When asked about a specific unit (e.g. Unit 112, Medic 4) or address (e.g. 1155 Walton Dr), call lookup_ner_entities. "
@@ -66,8 +74,16 @@ AGENT_TOOL_RULES = (
 )
 
 
-def format_tx_line(tx: LogEntry) -> Optional[str]:
-    """Format one transmission as '[TX-id | date 12h [24h] | TG: name]: \"text\"'; None when it has no usable text."""
+_CORE_META_KEYS = frozenset({"radio_id", "radio_alias", "system_name", "tgid", "frequency"})
+
+
+def format_tx_line(
+    tx: LogEntry,
+    *,
+    span: Optional[SpanStore] = None,
+    meta_cfg: Optional[FileMetadataConfig] = None,
+) -> Optional[str]:
+    """Format one transmission with timestamps, radio metadata, and optional ModernBERT classification."""
     body = ((tx.corrected_transcript or tx.transcript) or "").strip()
     if not body or body == "VAD_REJECTED":
         return None
@@ -79,10 +95,38 @@ def format_tx_line(tx: LogEntry) -> Optional[str]:
     else:
         ts_display = "UNKNOWN TIME"
     tg = (tx.talkgroup or "N/A").strip()
+    parts = [ts_display, f"TG: {tg}"]
+
+    sys_name = (getattr(tx, "system_name", None) or "").strip()
+    if sys_name:
+        parts.append(f"Sys: {sys_name}")
+    tgid = (getattr(tx, "tgid", None) or "").strip()
+    if tgid and tgid != tg:
+        parts.append(f"TGID: {tgid}")
+    freq = (getattr(tx, "frequency", None) or "").strip()
+    if freq:
+        parts.append(f"Freq: {freq}")
+
     rid = (getattr(tx, "radio_id", None) or "").strip()
     ralias = (getattr(tx, "radio_alias", None) or "").strip()
-    rid_part = f" | RID: {rid}{f' ({ralias})' if ralias else ''}" if rid else ""
-    return f"[TX-{tx.id} | {ts_display} | TG: {tg}{rid_part}]: \"{body}\""
+    if rid:
+        parts.append(f"RID: {rid}{f' ({ralias})' if ralias else ''}")
+    elif ralias:
+        parts.append(f"RID: ({ralias})")
+
+    raw_extra = (getattr(tx, "extra_metadata", None) or "").strip()
+    if meta_cfg is not None or raw_extra:
+        llm_ctx = build_llm_metadata_context(tx, cfg=meta_cfg)
+        for k, v in llm_ctx.items():
+            if k not in _CORE_META_KEYS:
+                parts.append(f"{k}={v}")
+
+    if span is not None and (span.seq_label or "").strip():
+        score_str = f" {int(round(span.seq_score * 100))}%" if span.seq_score is not None else ""
+        sup_str = " [NOISE-SUPPRESSED]" if span.suppressed_by_noise else ""
+        parts.append(f"CLS: {span.seq_label.strip()}{score_str}{sup_str}")
+
+    return f"[TX-{tx.id} | {' | '.join(parts)}]: \"{body}\""
 
 
 def parse_time_scope(time_scope: Optional[ChatTimeScope]) -> Tuple[datetime, datetime, str]:
@@ -132,7 +176,7 @@ def query_transmissions(
 ) -> List[LogEntry]:
     """Retrieve indexed transmissions within the specified time window."""
     filters = [
-        LogEntry.is_deleted == False,
+        LogEntry.is_deleted.is_not(True),
         LogEntry.timestamp >= start_time,
         LogEntry.timestamp <= end_time,
     ]
@@ -242,7 +286,7 @@ def build_agent_context_block(
     if start_time is None or end_time is None:
         total, first_ts, last_ts = (
             db.query(func.count(LogEntry.id), func.min(LogEntry.timestamp), func.max(LogEntry.timestamp))
-            .filter(LogEntry.is_deleted == False)
+            .filter(LogEntry.is_deleted.is_not(True))
             .one()
         )
         earliest_str = first_ts.strftime("%Y-%m-%d %I:%M:%S %p [%H:%M:%S]") if first_ts else "NONE"
@@ -256,7 +300,7 @@ def build_agent_context_block(
         return "\n".join(lines), 0
 
     base_filters = [
-        LogEntry.is_deleted == False,
+        LogEntry.is_deleted.is_not(True),
         LogEntry.timestamp >= start_time,
         LogEntry.timestamp <= end_time,
     ]
@@ -286,6 +330,38 @@ def build_agent_context_block(
     )
     if top:
         lines.append("TOP TALKGROUPS IN SCOPE: " + ", ".join(f"{(tg or 'N/A').strip()} ({n})" for tg, n in top))
+
+    top_sys = (
+        db.query(LogEntry.system_name, func.count(LogEntry.id).label("n"))
+        .filter(*base_filters, LogEntry.system_name.isnot(None), LogEntry.system_name != "")
+        .group_by(LogEntry.system_name)
+        .order_by(func.count(LogEntry.id).desc())
+        .limit(5)
+        .all()
+    )
+    if top_sys:
+        lines.append("ACTIVE RADIO SYSTEMS IN SCOPE: " + ", ".join(f"{s} ({n})" for s, n in top_sys))
+
+    unique_rids = (
+        db.query(func.count(func.distinct(LogEntry.radio_id)))
+        .filter(*base_filters, LogEntry.radio_id.isnot(None), LogEntry.radio_id != "")
+        .scalar()
+        or 0
+    )
+    if unique_rids > 0:
+        lines.append(f"UNIQUE RADIO IDS IN SCOPE: {unique_rids}")
+
+    cls_counts = (
+        db.query(SpanStore.seq_label, func.count(SpanStore.id).label("n"))
+        .join(LogEntry, SpanStore.log_entry_id == LogEntry.id)
+        .filter(*base_filters, SpanStore.seq_label.isnot(None), SpanStore.seq_label != "")
+        .group_by(SpanStore.seq_label)
+        .order_by(func.count(SpanStore.id).desc())
+        .all()
+    )
+    if cls_counts:
+        lines.append("MODERNBERT CLASSIFICATIONS IN SCOPE: " + ", ".join(f"{lbl} ({n})" for lbl, n in cls_counts))
+
     return "\n".join(lines), total
 
 
