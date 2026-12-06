@@ -42,6 +42,12 @@ class SearchResultItem(BaseModel):
     file_size: int = 0
     confidence: Optional[float] = None
     audio_path: Optional[str] = None
+    radio_id: Optional[str] = None
+    radio_alias: Optional[str] = None
+    system_name: Optional[str] = None
+    tgid: Optional[str] = None
+    frequency: Optional[str] = None
+    extra_metadata: Dict[str, Any] = Field(default_factory=dict)
     attached_events: List[AttachedEventInfo] = Field(default_factory=list)
     entities: TransmissionEntities = Field(default_factory=TransmissionEntities)
 

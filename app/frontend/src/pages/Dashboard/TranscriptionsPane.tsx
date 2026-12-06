@@ -85,6 +85,14 @@ function TranscriptionItem({
 
       <div className="ss-tbar">
         {card.talkgroup && <span className="ss-pill-tg">{card.talkgroup}</span>}
+        {(card.radio_alias || card.radio_id) && (
+          <span
+            className="rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300"
+            title={card.radio_id ? `Radio ID: ${card.radio_id}${card.system_name ? ` (${card.system_name})` : ''}` : undefined}
+          >
+            {card.radio_alias ? `${card.radio_alias}${card.radio_id ? ` (${card.radio_id})` : ''}` : `RID ${card.radio_id}`}
+          </span>
+        )}
         <span className={confidenceClass(card.confidence)}>
           {(card.confidence * 100).toFixed(0)}% confidence
         </span>

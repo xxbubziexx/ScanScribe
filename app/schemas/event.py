@@ -32,6 +32,10 @@ class SpanStoreItem(BaseModel):
     seq_label: Optional[str] = None
     seq_score: Optional[float] = None
     suppressed_by_noise: bool = False
+    radio_id: Optional[str] = None
+    radio_alias: Optional[str] = None
+    system_name: Optional[str] = None
+    tgid: Optional[str] = None
     created_at: Optional[str] = None
     attached_event_ids: List[str] = Field(default_factory=list)
     observations: List[SpanEntityHighlight] = Field(default_factory=list)

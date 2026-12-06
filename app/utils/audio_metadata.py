@@ -30,6 +30,9 @@ def extract_audio_metadata(file_path: Union[str, Path]) -> Dict[str, Any]:
         "title": None,
         "artist": None,
         "album": None,
+        "band": None,
+        "comment": None,
+        "txxx": {},
         "duration": 0.0,
         "bitrate": 0,
         "sample_rate": 0,
@@ -66,30 +69,55 @@ def extract_audio_metadata(file_path: Union[str, Path]) -> Dict[str, Any]:
         if hasattr(audio.info, 'channels'):
             metadata["channels"] = audio.info.channels
         
-        # Extract tags (title, artist, album)
+        # Extract tags (title, artist, album, band, comment, TXXX)
         if audio.tags:
             # Try different tag formats (ID3, Vorbis, etc.)
             title_keys = ['TIT2', 'title', 'TITLE', '©nam']
             artist_keys = ['TPE1', 'artist', 'ARTIST', '©ART']
             album_keys = ['TALB', 'album', 'ALBUM', '©alb']
-            
+            band_keys = ['TPE2', 'albumartist', 'ALBUMARTIST', 'aART']
+
+            def _tag_str(raw_val: Any) -> Optional[str]:
+                if isinstance(raw_val, list):
+                    s = str(raw_val[0]) if raw_val else ""
+                elif hasattr(raw_val, "text"):
+                    txt = getattr(raw_val, "text", [])
+                    s = str(txt[0]) if isinstance(txt, list) and txt else str(txt)
+                else:
+                    s = str(raw_val)
+                s = s.strip()
+                return s or None
+
             for key in title_keys:
                 if key in audio.tags:
-                    value = audio.tags[key]
-                    metadata["title"] = str(value[0]) if isinstance(value, list) else str(value)
+                    metadata["title"] = _tag_str(audio.tags[key])
                     break
-            
+
             for key in artist_keys:
                 if key in audio.tags:
-                    value = audio.tags[key]
-                    metadata["artist"] = str(value[0]) if isinstance(value, list) else str(value)
+                    metadata["artist"] = _tag_str(audio.tags[key])
                     break
-            
+
             for key in album_keys:
                 if key in audio.tags:
-                    value = audio.tags[key]
-                    metadata["album"] = str(value[0]) if isinstance(value, list) else str(value)
+                    metadata["album"] = _tag_str(audio.tags[key])
                     break
+
+            for key in band_keys:
+                if key in audio.tags:
+                    metadata["band"] = _tag_str(audio.tags[key])
+                    break
+
+            for raw_key, raw_val in audio.tags.items():
+                k_str = str(raw_key)
+                if k_str.startswith("COMM") or k_str.lower() in ("comment", "©cmt"):
+                    if not metadata["comment"]:
+                        metadata["comment"] = _tag_str(raw_val)
+                elif k_str.startswith("TXXX:"):
+                    txxx_name = k_str.split(":", 1)[1].strip()
+                    val_str = _tag_str(raw_val)
+                    if txxx_name and val_str:
+                        metadata["txxx"][txxx_name.lower()] = val_str
         
         logger.debug(f"Extracted metadata from {Path(file_path).name}: title={metadata['title']}, duration={metadata['duration']:.2f}s")
         

@@ -1,5 +1,6 @@
 """Settings routes."""
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -12,16 +13,31 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from ..config import get_settings, reload_settings, save_config
-from ..database import get_db, get_logs_db
+from ..database import get_db, get_events_db, get_logs_db
 from ..models.log_entry import LogEntry
 from ..models.user import User
+from ..schemas.metadata import (
+    FileMetadataConfig,
+    MetadataConfigResponse,
+    MetadataTestResponse,
+    MetadataUiPolicyResponse,
+)
+from ..services.metadata_engine import (
+    build_config_response,
+    build_ui_policy_response,
+    extract_file_metadata,
+    get_metadata_config,
+    reset_metadata_config,
+    save_metadata_config,
+    test_metadata_payload,
+)
 from ..services.task_manager import task_manager
 from .auth import get_current_active_user, get_current_admin_user
 
@@ -304,4 +320,105 @@ async def download_audio_zip(
     except Exception as e:
         logger.error(f"Error creating ZIP archive: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to create ZIP: {str(e)}")
+
+
+_MAX_TEST_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+@router.get("/metadata", response_model=MetadataConfigResponse)
+async def get_file_metadata_config(
+    current_user: User = Depends(get_current_admin_user),
+    events_db: Session = Depends(get_events_db),
+) -> MetadataConfigResponse:
+    """Return active File Metadata & Unit ID extraction config, catalog, and placeholder palettes."""
+    cfg = await asyncio.to_thread(get_metadata_config, events_db)
+    return build_config_response(cfg)
+
+
+@router.get("/metadata/ui-policy", response_model=MetadataUiPolicyResponse)
+async def get_file_metadata_ui_policy(
+    current_user: User = Depends(get_current_active_user),
+    events_db: Session = Depends(get_events_db),
+) -> MetadataUiPolicyResponse:
+    """Return UI/CSV display policy for metadata fields cleanly to all authenticated views."""
+    cfg = await asyncio.to_thread(get_metadata_config, events_db)
+    return build_ui_policy_response(cfg)
+
+
+@router.put("/metadata", response_model=MetadataConfigResponse)
+async def update_file_metadata_config(
+    payload: FileMetadataConfig,
+    current_user: User = Depends(get_current_admin_user),
+    events_db: Session = Depends(get_events_db),
+) -> MetadataConfigResponse:
+    """Persist File Metadata config in system_settings and hot-reload without restarting Whisper."""
+    saved = await asyncio.to_thread(save_metadata_config, events_db, payload)
+    logger.info("Saved file_metadata_config (%d profiles) by admin=%s", len(saved.profiles), current_user.username)
+    return build_config_response(saved)
+
+
+@router.post("/metadata/reset", response_model=MetadataConfigResponse)
+async def reset_file_metadata_config(
+    current_user: User = Depends(get_current_admin_user),
+    events_db: Session = Depends(get_events_db),
+) -> MetadataConfigResponse:
+    """Reset File Metadata config back to factory defaults."""
+    saved = await asyncio.to_thread(reset_metadata_config, events_db)
+    logger.info("Reset file_metadata_config to defaults by admin=%s", current_user.username)
+    return build_config_response(saved)
+
+
+@router.post("/metadata/test", response_model=MetadataTestResponse)
+async def test_file_metadata_extraction(
+    filename: Optional[str] = Form(None),
+    config_json: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    current_user: User = Depends(get_current_admin_user),
+    events_db: Session = Depends(get_events_db),
+) -> MetadataTestResponse:
+    """Live sample tester: inspect raw sources, matched profile, and DB record preview without writing."""
+    draft_cfg: Optional[FileMetadataConfig] = None
+    if config_json and config_json.strip():
+        try:
+            draft_cfg = FileMetadataConfig.model_validate(json.loads(config_json))
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid draft metadata config: {exc}")
+    else:
+        draft_cfg = await asyncio.to_thread(get_metadata_config, events_db)
+
+    raw_bytes: Optional[bytes] = None
+    sample_name = (filename or "").strip()
+    if file is not None:
+        raw_bytes = await file.read(_MAX_TEST_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > _MAX_TEST_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Sample audio file exceeds 25 MB limit")
+        if not sample_name:
+            sample_name = Path(file.filename or "sample.wav").name
+
+    if not sample_name:
+        raise HTTPException(status_code=422, detail="Provide either a sample audio file or a filename string")
+
+    def _run_test() -> MetadataTestResponse:
+        tmp_path: Optional[str] = None
+        try:
+            if raw_bytes is not None:
+                suffix = Path(sample_name).suffix or ".wav"
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    tmp.write(raw_bytes)
+                    tmp_path = tmp.name
+            res = extract_file_metadata(
+                tmp_path,
+                sample_name,
+                config=draft_cfg,
+                audio_bytes=raw_bytes,
+            )
+            return test_metadata_payload(res)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError as exc:
+                    logger.debug("Temp metadata sample cleanup failed for %s: %s", tmp_path, exc)
+
+    return await asyncio.to_thread(_run_test)
 

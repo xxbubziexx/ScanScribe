@@ -168,6 +168,10 @@ export interface SpanStoreRow {
   created_at: string | null
   attached_event_ids: string[]
   observations?: SpanEntityHighlight[]
+  radio_id?: string | null
+  radio_alias?: string | null
+  system_name?: string | null
+  tgid?: string | null
 }
 
 export interface SpanStoreListResponse {

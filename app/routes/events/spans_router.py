@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ...database import get_events_db
 from ...models.event import EntityObservation, Event, EventTranscriptLink, SpanStore
+from ...models.log_entry import LogEntry
 from ...models.user import User
 from ...schemas.event import (
     EntityCsvExportRequest,
@@ -130,9 +131,25 @@ async def list_span_store(
                 )
             )
 
+    radio_by_log: Dict[int, tuple] = {}
+    if log_ids:
+        for lid, rid, ralias, sname, tgid in (
+            db.query(
+                LogEntry.id,
+                LogEntry.radio_id,
+                LogEntry.radio_alias,
+                LogEntry.system_name,
+                LogEntry.tgid,
+            )
+            .filter(LogEntry.id.in_(log_ids))
+            .all()
+        ):
+            radio_by_log[int(lid)] = (rid, ralias, sname, tgid)
+
     items: List[SpanStoreItem] = []
     for r in rows:
         lid = r.log_entry_id
+        rid, ralias, sname, tgid = radio_by_log.get(lid, (None, None, None, None)) if lid else (None, None, None, None)
         items.append(
             SpanStoreItem(
                 id=r.id,
@@ -149,6 +166,10 @@ async def list_span_store(
                 seq_label=r.seq_label,
                 seq_score=r.seq_score,
                 suppressed_by_noise=bool(r.suppressed_by_noise),
+                radio_id=rid,
+                radio_alias=ralias,
+                system_name=sname,
+                tgid=tgid,
                 created_at=iso_utc(r.created_at, assume_utc=True),
                 attached_event_ids=sorted(set(attached_by_log.get(lid, []))) if lid else [],
                 observations=obs_by_span.get(r.id, []),

@@ -45,6 +45,7 @@ AGENT_TOOL_RULES = (
     "- get_surrounding_transmissions: pull the conversation before and after a specific [TX-<id>] to corroborate or disambiguate it.\n"
     "- get_incident_records: query incidents already classified by the pipeline (type, location, units, status).\n"
     "- get_talkgroup_activity: see which talkgroups were active in the scoped window.\n"
+    "- get_radio_activity: inspect cross-talkgroup activity by hardware radio/unit ID or list top active radio IDs.\n"
     "- scope_incident_audio: stage a chronological sequence of transmission IDs for an incident into the operator audio deck.\n\n"
     "Search strategy:\n"
     "1. When time is present in prompt, call scope_time_range first to lock the requested time frame.\n"
@@ -78,7 +79,10 @@ def format_tx_line(tx: LogEntry) -> Optional[str]:
     else:
         ts_display = "UNKNOWN TIME"
     tg = (tx.talkgroup or "N/A").strip()
-    return f"[TX-{tx.id} | {ts_display} | TG: {tg}]: \"{body}\""
+    rid = (getattr(tx, "radio_id", None) or "").strip()
+    ralias = (getattr(tx, "radio_alias", None) or "").strip()
+    rid_part = f" | RID: {rid}{f' ({ralias})' if ralias else ''}" if rid else ""
+    return f"[TX-{tx.id} | {ts_display} | TG: {tg}{rid_part}]: \"{body}\""
 
 
 def parse_time_scope(time_scope: Optional[ChatTimeScope]) -> Tuple[datetime, datetime, str]:

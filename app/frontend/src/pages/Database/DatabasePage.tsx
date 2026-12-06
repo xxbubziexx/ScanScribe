@@ -57,6 +57,10 @@ export function DatabasePage() {
       .map((s) => s.trim())
       .filter(Boolean),
   )
+  const [radioIdInput, setRadioIdInput] = useState(() => searchParams.get('radio_id') ?? '')
+  const [debouncedRadioId, setDebouncedRadioId] = useState(() => searchParams.get('radio_id') ?? '')
+  const [systemInput, setSystemInput] = useState(() => searchParams.get('system_name') ?? '')
+  const [debouncedSystem, setDebouncedSystem] = useState(() => searchParams.get('system_name') ?? '')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -91,17 +95,21 @@ export function DatabasePage() {
   const [isDownloadingZip, setIsDownloadingZip] = useState(false)
 
   useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedSearch(searchInput), 400)
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput)
+      setDebouncedRadioId(radioIdInput)
+      setDebouncedSystem(systemInput)
+    }, 400)
     return () => window.clearTimeout(t)
-  }, [searchInput])
+  }, [searchInput, radioIdInput, systemInput])
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedSearch, selectedTalkgroups, dateFrom, dateTo, sortBy, pageSize])
+  }, [debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy, pageSize])
 
   useEffect(() => {
     setExpandedId(null)
-  }, [page, pageSize, debouncedSearch, selectedTalkgroups, dateFrom, dateTo, sortBy])
+  }, [page, pageSize, debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy])
 
   const query = useQuery({
     queryKey: [
@@ -110,6 +118,8 @@ export function DatabasePage() {
       pageSize,
       debouncedSearch,
       selectedTalkgroups,
+      debouncedRadioId,
+      debouncedSystem,
       dateFrom,
       dateTo,
       sortBy,
@@ -121,6 +131,8 @@ export function DatabasePage() {
           pageSize,
           search: debouncedSearch,
           talkgroups: selectedTalkgroups,
+          radioId: debouncedRadioId,
+          systemName: debouncedSystem,
           dateFrom,
           dateTo,
           sortBy,
@@ -236,6 +248,8 @@ export function DatabasePage() {
       await downloadLogsExport({
         search: debouncedSearch,
         talkgroups: selectedTalkgroups,
+        radioId: debouncedRadioId,
+        systemName: debouncedSystem,
         dateFrom,
         dateTo,
       })
@@ -245,11 +259,22 @@ export function DatabasePage() {
     }
   }
 
-  const hasFilters = Boolean(searchInput.trim() || selectedTalkgroups.length > 0 || dateFrom || dateTo)
+  const hasFilters = Boolean(
+    searchInput.trim() ||
+      selectedTalkgroups.length > 0 ||
+      radioIdInput.trim() ||
+      systemInput.trim() ||
+      dateFrom ||
+      dateTo,
+  )
   const clearFilters = () => {
     setSearchInput('')
     setDebouncedSearch('')
     setSelectedTalkgroups([])
+    setRadioIdInput('')
+    setDebouncedRadioId('')
+    setSystemInput('')
+    setDebouncedSystem('')
     setDateFrom('')
     setDateTo('')
   }
@@ -288,7 +313,7 @@ export function DatabasePage() {
             total={data?.total}
             dataUpdatedAt={query.dataUpdatedAt}
             isFetching={query.isFetching}
-            filterKey={JSON.stringify([debouncedSearch, selectedTalkgroups, dateFrom, dateTo])}
+            filterKey={JSON.stringify([debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo])}
             onRefresh={async () => {
               const res = await query.refetch()
               return res.data?.total
@@ -330,6 +355,34 @@ export function DatabasePage() {
             talkgroups={talkgroupList}
             selected={selectedTalkgroups}
             onChange={setSelectedTalkgroups}
+          />
+        </div>
+
+        <div>
+          <label className="ss-form-label" htmlFor="db-radio-id">
+            Radio ID
+          </label>
+          <input
+            id="db-radio-id"
+            type="search"
+            className="ss-input h-8 w-28 font-mono text-xs"
+            value={radioIdInput}
+            onChange={(e) => setRadioIdInput(e.target.value)}
+            placeholder="UID / alias…"
+          />
+        </div>
+
+        <div>
+          <label className="ss-form-label" htmlFor="db-system">
+            System
+          </label>
+          <input
+            id="db-system"
+            type="search"
+            className="ss-input h-8 w-32 text-xs"
+            value={systemInput}
+            onChange={(e) => setSystemInput(e.target.value)}
+            placeholder="MOSWIN…"
           />
         </div>
 

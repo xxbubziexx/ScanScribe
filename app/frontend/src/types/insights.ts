@@ -78,6 +78,12 @@ export interface LogEntry {
   file_size: number
   audio_path: string
   confidence?: number
+  radio_id?: string | null
+  radio_alias?: string | null
+  system_name?: string | null
+  tgid?: string | null
+  frequency?: string | null
+  extra_metadata?: Record<string, string | null> | null
   attached_events?: AttachedEventInfo[]
   entities?: TransmissionEntities
 }
@@ -239,6 +245,7 @@ export interface LiveCpmResponse {
 export interface SearchFilters {
   keyword: string
   talkgroups: string[]
+  radioId?: string
   hour: string
   sort: string
   limit?: number

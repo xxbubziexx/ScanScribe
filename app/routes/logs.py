@@ -19,6 +19,12 @@ from ..database import get_logs_db
 from ..models.user import User
 from ..models.event import SpanStore
 from ..models.log_entry import LogEntry
+from ..services.metadata_engine import (
+    extract_log_export_values,
+    get_export_csv_field_items,
+    get_metadata_config,
+    serialize_log_radio_metadata,
+)
 from ..services.redaction_service import redact_ssn
 from ..utils.audio_paths import NOT_SAVED, is_saved, resolve_audio_file
 from .auth import get_current_active_user
@@ -75,12 +81,31 @@ def _serialize_log_classification(span: Optional[SpanStore]) -> Optional[dict]:
     }
 
 
+def _apply_radio_and_system_filters(
+    query,
+    *,
+    radio_id: Optional[str] = None,
+    system_name: Optional[str] = None,
+):
+    """Apply optional radio_id/radio_alias and system_name filters to LogEntry queries."""
+    if radio_id and radio_id.strip():
+        pat = f"%{radio_id.strip()}%"
+        query = query.filter(
+            or_(LogEntry.radio_id.ilike(pat), LogEntry.radio_alias.ilike(pat))
+        )
+    if system_name and system_name.strip():
+        query = query.filter(LogEntry.system_name.ilike(f"%{system_name.strip()}%"))
+    return query
+
+
 @router.get("")
 async def get_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     search: Optional[str] = None,
     talkgroup: Optional[List[str]] = Query(None),
+    radio_id: Optional[str] = None,
+    system_name: Optional[str] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     is_reviewed: Optional[bool] = None,
@@ -103,6 +128,7 @@ async def get_logs(
             )
         )
     query = _apply_talkgroup_filter(query, talkgroup)
+    query = _apply_radio_and_system_filters(query, radio_id=radio_id, system_name=system_name)
     # Apply date filters
     if date_from:
         query = query.filter(LogEntry.log_date >= date_from.isoformat())
@@ -128,6 +154,7 @@ async def get_logs(
     # Apply pagination
     offset = (page - 1) * page_size
     logs = query.offset(offset).limit(page_size).all()
+    meta_cfg = get_metadata_config(db)
 
     # Batch-fetch latest SpanStore classification per visible log_entry_id
     span_by_log: dict[int, SpanStore] = {}
@@ -160,6 +187,7 @@ async def get_logs(
             "corrected_transcript": log.corrected_transcript,
             "created_at": log.created_at.isoformat() if log.created_at else None,
             "classification": _serialize_log_classification(span_by_log.get(log.id)),
+            **serialize_log_radio_metadata(log, ui_only=True, cfg=meta_cfg),
         })
     
     return {
@@ -213,6 +241,8 @@ async def get_talkgroups(
 async def export_logs_csv(
     search: Optional[str] = None,
     talkgroup: Optional[List[str]] = Query(None),
+    radio_id: Optional[str] = None,
+    system_name: Optional[str] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     current_user: User = Depends(get_current_active_user),
@@ -232,6 +262,7 @@ async def export_logs_csv(
             )
         )
     query = _apply_talkgroup_filter(query, talkgroup)
+    query = _apply_radio_and_system_filters(query, radio_id=radio_id, system_name=system_name)
     
     if date_from:
         query = query.filter(LogEntry.log_date >= date_from.isoformat())
@@ -240,25 +271,32 @@ async def export_logs_csv(
     
     query = query.order_by(LogEntry.timestamp.desc())
     logs = query.all()
+    export_fields = get_export_csv_field_items(get_metadata_config(db))
     
     # Create CSV in memory
     output = io.StringIO()
     writer = csv.writer(output)
     
-    # Write header
-    writer.writerow(['Timestamp', 'Filename', 'Talkgroup', 'Transcript', 'Duration', 'File Size', 'Log Date'])
+    # Write header (keep legacy leading 7 columns in exact order)
+    writer.writerow(
+        ['Timestamp', 'Filename', 'Talkgroup', 'Transcript', 'Duration', 'File Size', 'Log Date']
+        + [f.key for f in export_fields]
+    )
     
     # Write data
     for log in logs:
-        writer.writerow([
-            log.timestamp,
-            log.filename,
-            log.talkgroup,
-            log.transcript,
-            log.duration,
-            log.file_size,
-            log.log_date
-        ])
+        writer.writerow(
+            [
+                log.timestamp,
+                log.filename,
+                log.talkgroup,
+                log.transcript,
+                log.duration,
+                log.file_size,
+                log.log_date,
+            ]
+            + extract_log_export_values(log, export_fields)
+        )
     
     # Create response
     output.seek(0)
@@ -392,6 +430,7 @@ def bulk_download_logs(
 
     csv_buf = io.StringIO()
     writer = csv.writer(csv_buf)
+    export_fields = get_export_csv_field_items(get_metadata_config(db))
     writer.writerow([
         "id",
         "timestamp",
@@ -406,7 +445,7 @@ def bulk_download_logs(
         "corrected_transcript",
         "audio_file",
         "audio_included",
-    ])
+    ] + [f.key for f in export_fields])
 
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for log in logs:
@@ -435,7 +474,7 @@ def bulk_download_logs(
                 log.corrected_transcript or "",
                 audio_arcname,
                 audio_included,
-            ])
+            ] + extract_log_export_values(log, export_fields))
 
         zf.writestr("metadata.csv", csv_buf.getvalue().encode("utf-8"))
 

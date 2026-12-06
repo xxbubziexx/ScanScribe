@@ -30,6 +30,8 @@ function buildListParams(args: {
   search: string
   talkgroup?: string
   talkgroups?: string[]
+  radioId?: string
+  systemName?: string
   dateFrom: string
   dateTo: string
   sortBy: string
@@ -40,6 +42,8 @@ function buildListParams(args: {
   sp.set('page_size', String(args.pageSize))
   if (args.search.trim()) sp.set('search', args.search.trim())
   appendTalkgroupParams(sp, args.talkgroups, args.talkgroup)
+  if (args.radioId?.trim()) sp.set('radio_id', args.radioId.trim())
+  if (args.systemName?.trim()) sp.set('system_name', args.systemName.trim())
   if (args.dateFrom) sp.set('date_from', args.dateFrom)
   if (args.dateTo) sp.set('date_to', args.dateTo)
   if (args.is_reviewed !== undefined) sp.set('is_reviewed', String(args.is_reviewed))
@@ -116,6 +120,8 @@ export async function downloadLogsExport(args: {
   search: string
   talkgroup?: string
   talkgroups?: string[]
+  radioId?: string
+  systemName?: string
   dateFrom: string
   dateTo: string
   is_reviewed?: boolean
@@ -123,6 +129,8 @@ export async function downloadLogsExport(args: {
   const sp = new URLSearchParams()
   if (args.search.trim()) sp.set('search', args.search.trim())
   appendTalkgroupParams(sp, args.talkgroups, args.talkgroup)
+  if (args.radioId?.trim()) sp.set('radio_id', args.radioId.trim())
+  if (args.systemName?.trim()) sp.set('system_name', args.systemName.trim())
   if (args.dateFrom) sp.set('date_from', args.dateFrom)
   if (args.dateTo) sp.set('date_to', args.dateTo)
   if (args.is_reviewed !== undefined) sp.set('is_reviewed', String(args.is_reviewed))

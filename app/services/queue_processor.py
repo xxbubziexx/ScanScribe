@@ -1,4 +1,5 @@
 """Queue processor for handling transcription jobs."""
+import json
 import logging
 import asyncio
 import shutil
@@ -13,9 +14,9 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import SessionLocal, LogsSessionLocal, EventsSessionLocal
 from ..models.log_entry import LogEntry
-from ..utils.audio_metadata import extract_audio_metadata, get_talkgroup_from_metadata
 from ..utils.audio_file_ops import safe_async_unlink
 from ..utils.audio_paths import NOT_SAVED, shard_target
+from .metadata_engine import extract_file_metadata
 from .transcription_engine import get_engine
 from .websocket import websocket_manager
 from .watcher import get_watcher_service
@@ -397,8 +398,11 @@ class QueueProcessor:
             
             # Extract metadata
             logger.info("📊 Extracting metadata...")
-            metadata = await asyncio.to_thread(extract_audio_metadata, str(audio_path))
-            talkgroup = get_talkgroup_from_metadata(metadata, filename)
+            meta_result = await asyncio.to_thread(extract_file_metadata, str(audio_path), filename)
+            db_meta = meta_result.get("db_preview") or {}
+            talkgroup = str(db_meta.get("talkgroup") or "N/A")
+            extra_meta_dict = db_meta.get("extra_metadata") or {}
+            extra_meta_json = json.dumps(extra_meta_dict) if extra_meta_dict else None
             
             # Transcribe
             result = await asyncio.to_thread(self.engine.transcribe, audio_path)
@@ -465,6 +469,12 @@ class QueueProcessor:
                 model_used=self.config.model.name,
                 processing_time=result["processing_time"],
                 talkgroup=talkgroup,
+                radio_id=db_meta.get("radio_id"),
+                radio_alias=db_meta.get("radio_alias"),
+                system_name=db_meta.get("system_name"),
+                tgid=db_meta.get("tgid"),
+                frequency=db_meta.get("frequency"),
+                extra_metadata=extra_meta_json,
                 uploaded_by="system"
             )
             
@@ -501,6 +511,12 @@ class QueueProcessor:
                     "filename": filename,
                     "transcript": result["transcript"],
                     "talkgroup": talkgroup,
+                    "radio_id": db_meta.get("radio_id"),
+                    "radio_alias": db_meta.get("radio_alias"),
+                    "system_name": db_meta.get("system_name"),
+                    "tgid": db_meta.get("tgid"),
+                    "frequency": db_meta.get("frequency"),
+                    "extra_metadata": extra_meta_dict,
                     "duration": result["duration"],
                     "confidence": result["confidence"],
                     "timestamp": timestamp.isoformat(),

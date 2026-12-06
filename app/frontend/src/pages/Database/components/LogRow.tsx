@@ -66,12 +66,22 @@ export function LogRow({
           : '—'}
       </td>
       <td>
-        <span
-          className="block w-full truncate font-semibold text-sky-300"
-          title={row.talkgroup ?? ''}
-        >
-          {row.talkgroup || '—'}
-        </span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className="truncate font-semibold text-sky-300"
+            title={row.talkgroup ?? ''}
+          >
+            {row.talkgroup || '—'}
+          </span>
+          {(row.radio_id || row.radio_alias) && (
+            <span
+              className="shrink-0 rounded-sm border border-emerald-500/30 bg-emerald-500/15 px-1 py-0 font-mono text-[10px] font-semibold text-emerald-300"
+              title={`Radio ID: ${row.radio_id || '—'}${row.radio_alias ? ` (${row.radio_alias})` : ''}${row.system_name ? ` · ${row.system_name}` : ''}`}
+            >
+              {row.radio_alias ? `${row.radio_alias} (${row.radio_id ?? ''})` : `RID ${row.radio_id}`}
+            </span>
+          )}
+        </div>
       </td>
       <td title={row.filename}>
         <span className="block w-full truncate font-mono text-[11px] text-slate-500">

@@ -39,6 +39,7 @@ from ..services.insights_engine import (
     get_weekly_activity,
     get_weekly_summary,
 )
+from ..services.metadata_engine import get_metadata_config, serialize_log_radio_metadata
 from ..services.summarization import generate_hour_summary
 from .auth import get_current_active_user
 
@@ -113,6 +114,8 @@ def search_transcriptions(
     date_to: Optional[str] = Query(None, description="End date in YYYY-MM-DD format"),
     keyword: str = Query("", description="Keyword to search in transcripts"),
     talkgroup: Optional[List[str]] = Query(None, description="Filter by talkgroup (multiple allowed)"),
+    radio_id: Optional[str] = Query(None, description="Filter by digital radio ID or alias"),
+    system_name: Optional[str] = Query(None, description="Filter by system name"),
     hour: str = Query("", description="Filter by hour (0-23)"),
     sort: str = Query("newest", description="Sort: newest, oldest, largest, smallest, longest, shortest"),
     limit: int = Query(100, ge=1, le=10000, description="Max results"),
@@ -139,6 +142,13 @@ def search_transcriptions(
 
     if keyword:
         query = query.filter(LogEntry.transcript.ilike(f"%{keyword}%"))
+
+    if radio_id and radio_id.strip():
+        pat = f"%{radio_id.strip()}%"
+        query = query.filter(or_(LogEntry.radio_id.ilike(pat), LogEntry.radio_alias.ilike(pat)))
+
+    if system_name and system_name.strip():
+        query = query.filter(LogEntry.system_name.ilike(f"%{system_name.strip()}%"))
 
     if talkgroup and len(talkgroup) > 0:
         has_na = "N/A" in talkgroup
@@ -187,6 +197,7 @@ def search_transcriptions(
 
     total = query.count()
     results = query.limit(limit).all()
+    meta_cfg = get_metadata_config(events_db)
     log_ids = [r.id for r in results if r.id is not None]
     attached = get_attached_events_for_logs(events_db, log_ids)
 
@@ -238,6 +249,7 @@ def search_transcriptions(
                 "file_size": r.file_size,
                 "confidence": r.confidence,
                 "audio_path": r.audio_path,
+                **serialize_log_radio_metadata(r, ui_only=True, cfg=meta_cfg),
                 "attached_events": attached.get(r.id, []),
                 "entities": entities_map.get(
                     r.id,

@@ -673,6 +673,21 @@ export function SpansTable({
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono text-xs text-sky-300">Span #{row.id}</span>
+                                {(row.radio_alias || row.radio_id) && (
+                                  <span
+                                    className="rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300"
+                                    title={row.radio_id ? `Radio ID: ${row.radio_id}` : undefined}
+                                  >
+                                    {row.radio_alias
+                                      ? `${row.radio_alias}${row.radio_id ? ` (${row.radio_id})` : ''}`
+                                      : `RID ${row.radio_id}`}
+                                  </span>
+                                )}
+                                {row.system_name && (
+                                  <span className="rounded-sm border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                                    {row.system_name}
+                                  </span>
+                                )}
                                 {(() => {
                                   const seqMeta = getSeqLabelMeta(row.seq_label)
                                   return seqMeta ? (

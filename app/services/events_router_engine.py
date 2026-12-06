@@ -470,6 +470,7 @@ def build_user_prompt(
     known_units: Optional[str] = None,
     seq_label: Optional[str] = None,
     seq_score: Optional[float] = None,
+    radio_metadata: Optional[Dict[str, str]] = None,
 ) -> str:
     """Build the single-pass prompt context."""
     user_content: List[str] = [
@@ -545,6 +546,10 @@ def build_user_prompt(
             )
         else:
             current_block += f"\nTransmission Classification (ModernBERT): {seq_label}"
+    if radio_metadata:
+        rm_parts = [f"{k}={v}" for k, v in radio_metadata.items() if v]
+        if rm_parts:
+            current_block += f"\nRadio Metadata: {' | '.join(rm_parts)}"
     user_content.append(current_block)
 
     if entities:
@@ -576,6 +581,7 @@ class EventsRouter:
         global_rules: Optional[str] = None,
         seq_label: Optional[str] = None,
         seq_score: Optional[float] = None,
+        radio_metadata: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Synchronously evaluate transcript and return routing decision."""
         settings = get_settings()
@@ -638,6 +644,7 @@ class EventsRouter:
             known_units=known_units,
             seq_label=seq_label,
             seq_score=seq_score,
+            radio_metadata=radio_metadata,
         )
 
         url = f"{base_url.rstrip('/')}/chat/completions"

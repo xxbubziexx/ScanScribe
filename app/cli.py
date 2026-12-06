@@ -210,6 +210,91 @@ def cmd_summarize_events(args: argparse.Namespace) -> int:
         logs_db.close()
 
 
+def cmd_backfill_metadata(args: argparse.Namespace) -> int:
+    """Backfill radio_id, radio_alias, system_name, tgid, frequency, and extra_metadata on log_entries."""
+    import json
+    from pathlib import Path
+
+    from .config import get_settings
+    from .database import LogsSessionLocal, init_db
+    from .models.log_entry import LogEntry
+    from .services.metadata_engine import extract_file_metadata, get_metadata_config
+    from .utils.audio_paths import is_saved, resolve_audio_file
+
+    init_db()
+    since_dt = _parse_since(args.since)
+    settings = get_settings()
+    output_dir = Path(settings.output_dir)
+    db = LogsSessionLocal()
+    scanned = 0
+    matched = 0
+    updated = 0
+    try:
+        cfg = get_metadata_config(db)
+        q = db.query(LogEntry).filter(LogEntry.is_deleted.is_not(True))
+        if since_dt is not None:
+            q = q.filter(LogEntry.timestamp >= since_dt.replace(tzinfo=None))
+        q = q.order_by(LogEntry.id.asc())
+        if args.limit and args.limit > 0:
+            q = q.limit(int(args.limit))
+
+        for entry in q.yield_per(500):
+            scanned += 1
+            audio_file = None
+            if args.scan_audio and is_saved(entry.audio_path):
+                audio_file = resolve_audio_file(entry.audio_path, output_dir)
+            res = extract_file_metadata(audio_file, entry.filename or "", config=cfg)
+            prev = res["db_preview"]
+            extra = prev.get("extra_metadata") or {}
+            has_any = bool(
+                prev.get("radio_id")
+                or prev.get("radio_alias")
+                or prev.get("system_name")
+                or prev.get("tgid")
+                or prev.get("frequency")
+                or extra
+            )
+            if not has_any:
+                continue
+            matched += 1
+
+            changed = False
+            for col_name in ("radio_id", "radio_alias", "system_name", "tgid", "frequency"):
+                new_val = prev.get(col_name)
+                if not new_val:
+                    continue
+                cur_val = getattr(entry, col_name, None)
+                if args.overwrite or not cur_val:
+                    if not args.dry_run:
+                        setattr(entry, col_name, new_val)
+                    changed = True
+
+            if extra:
+                if args.overwrite or not entry.extra_metadata:
+                    if not args.dry_run:
+                        entry.extra_metadata = json.dumps(extra)
+                    changed = True
+
+            if changed:
+                updated += 1
+            if not args.dry_run and updated > 0 and updated % 500 == 0:
+                db.commit()
+
+        if not args.dry_run:
+            db.commit()
+        print(
+            f"backfill_metadata: scanned={scanned} matched={matched} "
+            f"updated={updated} scan_audio={args.scan_audio} dry_run={args.dry_run}"
+        )
+        return 0
+    except Exception as ex:
+        db.rollback()
+        logger.exception("backfill_metadata failed: %s", ex)
+        return 1
+    finally:
+        db.close()
+
+
 def _add_lifecycle_commands(sub: argparse._SubParsersAction) -> None:
     """Register start/stop/restart/status/logs/open (implemented in app.server_control)."""
     from . import server_control as sc
@@ -332,6 +417,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_admin.add_argument("username", help="Username of the account to grant administrator status")
     p_admin.set_defaults(func=cmd_promote_admin)
+
+    p_backfill = sub.add_parser(
+        "backfill_metadata",
+        help="Backfill radio_id, system_name, tgid, frequency, and extra_metadata on existing log_entries",
+    )
+    p_backfill.add_argument("--since", type=str, default=None, help="Only log entries on/after YYYY-MM-DD")
+    p_backfill.add_argument("--scan-audio", action="store_true", help="Also read audio files on disk for pros/ID3 tags")
+    p_backfill.add_argument("--overwrite", action="store_true", help="Overwrite existing non-null metadata columns")
+    p_backfill.add_argument("--limit", type=int, default=None, help="Max log entries to scan")
+    p_backfill.add_argument("--dry-run", action="store_true", help="Report matches without writing to database")
+    p_backfill.set_defaults(func=cmd_backfill_metadata)
 
     return parser
 

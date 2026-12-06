@@ -1,5 +1,6 @@
 import './configureMonaco'
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Editor from '@monaco-editor/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
@@ -11,6 +12,7 @@ import {
   type AudioStorageStats,
 } from '@/lib/settings'
 import { errorMessage } from '@/types/api'
+import { MetadataSettingsPanel } from './MetadataSettingsPanel'
 
 function formatStorageSize(stats: AudioStorageStats): string {
   if (stats.total_size_gb >= 1) return `${stats.total_size_gb} GB`
@@ -21,7 +23,18 @@ export function SettingsPage() {
   const { user } = useAuth()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isAdmin = user?.is_admin === true
+
+  const rawTab = searchParams.get('tab')
+  const activeTab: 'config' | 'metadata' | 'storage' =
+    rawTab === 'metadata' || rawTab === 'storage' ? rawTab : 'config'
+  const setActiveTab = (tab: 'config' | 'metadata' | 'storage') => {
+    const next = new URLSearchParams(searchParams)
+    if (tab === 'config') next.delete('tab')
+    else next.set('tab', tab)
+    setSearchParams(next, { replace: true })
+  }
 
   const [yaml, setYaml] = useState<string>('')
   const [needsRestart, setNeedsRestart] = useState(false)
@@ -251,6 +264,35 @@ export function SettingsPage() {
 
   return (
     <div className="ss-settings-page flex w-full flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-1 border-b border-white/10 pb-2" role="tablist" aria-label="Settings sections">
+        {(
+          [
+            ['config', 'Configuration (YAML)'],
+            ['metadata', 'File Metadata & Unit IDs'],
+            ['storage', 'Storage & Retention'],
+          ] as const
+        ).map(([tabKey, tabLabel]) => {
+          const selected = activeTab === tabKey
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(tabKey)}
+              className={`rounded-sm border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                selected
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-100'
+                  : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
+              }`}
+            >
+              {tabLabel}
+            </button>
+          )
+        })}
+      </div>
+
+      {activeTab === 'config' && (
       <section className="ss-settings-panel flex flex-col rounded-xl border border-white/10 bg-white/[0.02] p-4">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -348,7 +390,12 @@ export function SettingsPage() {
         </div>
       </div>
       </section>
+      )}
 
+      {activeTab === 'metadata' && <MetadataSettingsPanel />}
+
+      {activeTab === 'storage' && (
+      <>
       <section className="ss-settings-panel rounded-xl border border-white/10 bg-white/[0.02] p-4">
         <h2 className="ss-page-h2 mb-4">Audio storage management</h2>
         <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
@@ -481,6 +528,8 @@ export function SettingsPage() {
           </p>
         )}
       </section>
+      </>
+      )}
     </div>
   )
 }

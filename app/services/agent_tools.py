@@ -96,6 +96,7 @@ class SearchTranscriptsArgs(BaseModel):
     query: str = Field(..., min_length=1, max_length=200)
     match: Literal["any", "all"] = "any"
     talkgroup: Optional[str] = Field(default=None, max_length=50)
+    radio_id: Optional[str] = Field(default=None, max_length=64)
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     limit: int = Field(default=50, ge=1, le=100)
@@ -117,6 +118,13 @@ class IncidentArgs(BaseModel):
 class TalkgroupActivityArgs(BaseModel):
     query: Optional[str] = Field(default=None, max_length=50)
     hours: int = Field(default=24, ge=1, le=720)
+
+
+class RadioActivityArgs(BaseModel):
+    radio_id: Optional[str] = Field(default=None, max_length=64)
+    system_name: Optional[str] = Field(default=None, max_length=128)
+    hours: int = Field(default=24, ge=1, le=720)
+    limit: int = Field(default=40, ge=1, le=100)
 
 
 class LookupNerEntitiesArgs(BaseModel):
@@ -375,6 +383,9 @@ def execute_search_transcripts(db: Session, ctx: ToolContext, args: SearchTransc
     filters = _tx_filters(start, end) + [text_filter, LogEntry.transcript != "VAD_REJECTED"]
     if args.talkgroup and args.talkgroup.strip():
         filters.append(LogEntry.talkgroup.ilike(f"%{_escape_like(args.talkgroup.strip())}%", escape="\\"))
+    if args.radio_id and args.radio_id.strip():
+        rpat = f"%{_escape_like(args.radio_id.strip())}%"
+        filters.append(or_(LogEntry.radio_id.ilike(rpat, escape="\\"), LogEntry.radio_alias.ilike(rpat, escape="\\")))
 
     total = db.query(func.count(LogEntry.id)).filter(and_(*filters)).scalar() or 0
     rows = (
@@ -767,6 +778,71 @@ def execute_scope_incident_audio(
     )
 
 
+def execute_get_radio_activity(db: Session, ctx: ToolContext, args: RadioActivityArgs) -> ToolResult:
+    """Inspect cross-talkgroup activity for one radio_id or summarize active radio IDs."""
+    if ctx.is_scoped and ctx.scope_start and ctx.scope_end:
+        start = ctx.scope_start
+        end = ctx.scope_end
+    else:
+        end = datetime.now()
+        start = end - timedelta(hours=args.hours)
+
+    filters = _tx_filters(start, end) + [LogEntry.radio_id.isnot(None), LogEntry.radio_id != ""]
+    if args.system_name and args.system_name.strip():
+        filters.append(LogEntry.system_name.ilike(f"%{_escape_like(args.system_name.strip())}%", escape="\\"))
+
+    if args.radio_id and args.radio_id.strip():
+        pat = f"%{_escape_like(args.radio_id.strip())}%"
+        filters.append(or_(LogEntry.radio_id.ilike(pat, escape="\\"), LogEntry.radio_alias.ilike(pat, escape="\\")))
+        rows = (
+            db.query(LogEntry)
+            .filter(and_(*filters))
+            .order_by(LogEntry.timestamp.asc())
+            .limit(args.limit)
+            .all()
+        )
+        lines = [line for line in (format_tx_line(r) for r in rows) if line]
+        header = [
+            f"get_radio_activity radio_id~'{args.radio_id}' window={_window_label(start, end)}",
+            f"TIMELINE ({len(lines)} transmissions):",
+        ]
+        if not lines:
+            header.append("No transmissions found for that radio ID in window.")
+        return ToolResult(
+            content=_join_capped(header, lines),
+            summary=f"{len(lines)} radio transmission(s)",
+            count=len(lines),
+            cited_ids=[r.id for r in rows],
+        )
+
+    agg = (
+        db.query(
+            LogEntry.radio_id,
+            func.max(LogEntry.radio_alias).label("alias"),
+            func.max(LogEntry.system_name).label("sys"),
+            func.count(LogEntry.id).label("cnt"),
+        )
+        .filter(and_(*filters))
+        .group_by(LogEntry.radio_id)
+        .order_by(func.count(LogEntry.id).desc())
+        .limit(args.limit)
+        .all()
+    )
+    lines = [
+        f"- RID {rid}{f' ({alias})' if alias else ''}{f' [{sys}]' if sys else ''}: {cnt} tx"
+        for rid, alias, sys, cnt in agg
+    ]
+    header = [
+        f"get_radio_activity window={_window_label(start, end)}",
+        f"ACTIVE RADIOS ({len(lines)}):",
+    ]
+    return ToolResult(
+        content=_join_capped(header, lines),
+        summary=f"{len(lines)} active radio(s)",
+        count=len(lines),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Registry and provider declarations
 # --------------------------------------------------------------------------- #
@@ -837,6 +913,7 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
                     "description": "'any' (default) matches transcripts containing at least one term; 'all' requires every term.",
                 },
                 "talkgroup": {"type": "string", "description": "Optional talkgroup name substring filter."},
+                "radio_id": {"type": "string", "description": "Optional digital radio ID or alias filter."},
                 "start_time": _TIME_PARAM,
                 "end_time": _TIME_PARAM,
                 "limit": {"type": "integer", "description": "Max rows to return, 1-100 (default 50)."},
@@ -893,6 +970,24 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
             },
         },
         executor=execute_get_talkgroup_activity,
+    ),
+    "get_radio_activity": ToolSpec(
+        name="get_radio_activity",
+        description=(
+            "Inspect cross-talkgroup activity for a hardware radio/unit ID or alias (timeline across channels), "
+            "or omit radio_id to summarize the most active hardware radio IDs in the time window."
+        ),
+        args_model=RadioActivityArgs,
+        parameters={
+            "type": "object",
+            "properties": {
+                "radio_id": {"type": "string", "description": "Optional digital radio ID or alias substring to trace across talkgroups."},
+                "system_name": {"type": "string", "description": "Optional radio system name substring filter."},
+                "hours": {"type": "integer", "description": "Look back this many hours from now, 1-720 (default 24)."},
+                "limit": {"type": "integer", "description": "Max rows/radios, 1-100 (default 40)."},
+            },
+        },
+        executor=execute_get_radio_activity,
     ),
     "lookup_ner_entities": ToolSpec(
         name="lookup_ner_entities",

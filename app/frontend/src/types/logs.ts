@@ -22,6 +22,12 @@ export interface LogListEntry {
   is_reviewed: boolean
   corrected_transcript: string | null
   classification?: LogClassificationSummary | null
+  radio_id?: string | null
+  radio_alias?: string | null
+  system_name?: string | null
+  tgid?: string | null
+  frequency?: string | null
+  extra_metadata?: Record<string, unknown>
 }
 
 export interface LogsListResponse {

@@ -663,4 +663,45 @@ describe('Database Workbench Suite', () => {
     expect(await screen.findByText('98%')).toBeInTheDocument()
     expect(screen.getByText('INIT DISP')).toBeInTheDocument()
   })
+
+  it('renders Radio ID / System filters and RID pill in DatabasePage', async () => {
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['MOSWIN 3515'] })
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-05'] })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [
+        {
+          id: 501,
+          filename: '20261125_173323_MOSWIN_STE.GEN_T-__TO_3515_FROM_49004.mp3',
+          timestamp: '2026-12-05T12:00:00Z',
+          talkgroup: 'MOSWIN 3515',
+          transcript: 'Unit 42 clear',
+          duration: 3.1,
+          file_size: 1024,
+          audio_path: 'file not saved',
+          confidence: 0.96,
+          log_date: '2026-12-05',
+          is_reviewed: false,
+          corrected_transcript: null,
+          created_at: '2026-12-05T12:00:00Z',
+          radio_id: '49004',
+          radio_alias: 'Unit 42',
+          system_name: 'MOSWIN',
+          tgid: '3515',
+          frequency: '853.5000',
+          extra_metadata: undefined,
+          classification: undefined,
+        },
+      ],
+    })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    expect(await screen.findByPlaceholderText('UID / alias…')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('MOSWIN…')).toBeInTheDocument()
+    expect(await screen.findByText('Unit 42 (49004)')).toBeInTheDocument()
+  })
 })

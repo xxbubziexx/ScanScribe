@@ -24,6 +24,12 @@ export interface TranscriptionCard {
   confidence: number
   transcript: string
   audio_path: string
+  radio_id?: string | null
+  radio_alias?: string | null
+  system_name?: string | null
+  tgid?: string | null
+  frequency?: string | null
+  extra_metadata?: Record<string, string | null> | null
 }
 
 export interface ConsoleEntry {

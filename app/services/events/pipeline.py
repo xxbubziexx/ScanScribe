@@ -15,6 +15,7 @@ from ...models.log_entry import LogEntry
 from ..events_common import event_work_lock, parse_json_list
 from ..events_debug import append_ner as debug_append_ner, append_pipeline_debug
 from ..events_router_engine import EventsRouter
+from ..metadata_engine import build_llm_metadata_context
 from ..ner_service import analyze_transcript, extract_entities, load_ner_model, normalize_span_for_ner
 from ..websocket import websocket_manager
 from .context import get_global_prompt_rules, is_pure_chatter, merge_list_field
@@ -398,6 +399,12 @@ def process_transcript_for_monitor(
             )
 
         global_rules = get_global_prompt_rules(events_db)
+        log_row = (
+            logs_db.query(LogEntry).filter(LogEntry.id == log_entry_id).first()
+            if log_entry_id is not None
+            else None
+        )
+        radio_metadata = build_llm_metadata_context(log_row)
         decision = EventsRouter.route_transcript(
             monitor_name=monitor.name or "",
             talkgroup=talkgroup or "",
@@ -409,6 +416,7 @@ def process_transcript_for_monitor(
             global_rules=global_rules,
             seq_label=seq_label,
             seq_score=seq_score,
+            radio_metadata=radio_metadata or None,
         )
 
         action = decision.get("action", "SKIP")

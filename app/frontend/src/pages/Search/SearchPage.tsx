@@ -147,6 +147,7 @@ export function SearchPage() {
       ...(searchParams.get('talkgroups') ? searchParams.get('talkgroups')!.split(',') : []),
     ])).filter(Boolean),
     hour: searchParams.get('hour') || '',
+    radioId: searchParams.get('radio_id') || '',
     sort: (searchParams.get('sort') as SearchFilters['sort']) || 'newest',
     limit: Number(searchParams.get('limit')) || 50,
   })
@@ -219,6 +220,7 @@ export function SearchPage() {
           params.set('date_from', from)
           params.set('date_to', to)
         }
+        if (f.radioId?.trim()) params.set('radio_id', f.radioId.trim())
         f.talkgroups.forEach((tg) => params.append('talkgroup', tg))
         const data = await insights.search(params)
         setResults(data.results ?? [])
@@ -251,6 +253,7 @@ export function SearchPage() {
       params.set('date', dateFrom)
     }
     if (filters.keyword) params.set('keyword', filters.keyword)
+    if (filters.radioId?.trim()) params.set('radio_id', filters.radioId.trim())
     if (filters.hour) params.set('hour', filters.hour)
     if (filters.sort && filters.sort !== 'newest') params.set('sort', filters.sort)
     if (filters.limit && filters.limit !== 50) params.set('limit', String(filters.limit))
@@ -281,6 +284,7 @@ export function SearchPage() {
     setFilters({
       keyword: '',
       talkgroups: [],
+      radioId: '',
       hour: '',
       sort: 'newest',
       limit: 50,
@@ -346,6 +350,7 @@ export function SearchPage() {
   const activeFilterCount =
     (filters.keyword ? 1 : 0) +
     filters.talkgroups.length +
+    (filters.radioId?.trim() ? 1 : 0) +
     (filters.hour ? 1 : 0) +
     (filters.sort !== 'newest' ? 1 : 0)
 
@@ -384,7 +389,7 @@ export function SearchPage() {
         </div>
 
         {/* Filter Controls Row */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {/* Keyword Search */}
           <div className="relative">
             <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
@@ -401,6 +406,26 @@ export function SearchPage() {
               <button
                 type="button"
                 onClick={() => setFilters((prev) => ({ ...prev, keyword: '' }))}
+                className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-500 hover:text-gray-300"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {/* Radio ID Filter */}
+          <div className="relative">
+            <input
+              type="text"
+              placeholder="Filter Radio ID…"
+              value={filters.radioId ?? ''}
+              onChange={(e) => setFilters((prev) => ({ ...prev, radioId: e.target.value }))}
+              className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 font-mono text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-emerald-500 focus:outline-none"
+            />
+            {filters.radioId && (
+              <button
+                type="button"
+                onClick={() => setFilters((prev) => ({ ...prev, radioId: '' }))}
                 className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-500 hover:text-gray-300"
               >
                 ✕
@@ -531,6 +556,20 @@ export function SearchPage() {
               </span>
             ))}
 
+            {filters.radioId?.trim() && (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+                RID: {filters.radioId}
+                <button
+                  type="button"
+                  onClick={() => setFilters((prev) => ({ ...prev, radioId: '' }))}
+                  className="hover:text-white"
+                  title="Remove Radio ID filter"
+                >
+                  ✕
+                </button>
+              </span>
+            )}
+
             {filters.hour && (
               <span className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
                 {hourLabel(Number(filters.hour))}
@@ -612,6 +651,28 @@ export function SearchPage() {
                     <span className="rounded-sm border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-xs font-bold text-sky-300">
                       {entry.talkgroup ?? 'N/A'}
                     </span>
+
+                    {/* Radio ID / Alias & System */}
+                    {(entry.radio_alias || entry.radio_id) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          entry.radio_id &&
+                          setFilters((prev) => ({ ...prev, radioId: entry.radio_id ?? '' }))
+                        }
+                        className="rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                        title={entry.radio_id ? `Filter by Radio ID ${entry.radio_id}` : undefined}
+                      >
+                        {entry.radio_alias
+                          ? `${entry.radio_alias}${entry.radio_id ? ` (${entry.radio_id})` : ''}`
+                          : `RID ${entry.radio_id}`}
+                      </button>
+                    )}
+                    {entry.system_name && (
+                      <span className="rounded-sm border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[11px] text-gray-300">
+                        {entry.system_name}
+                      </span>
+                    )}
 
                     {/* Timestamp */}
                     <span className="font-mono text-xs text-slate-400">

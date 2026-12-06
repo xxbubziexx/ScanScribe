@@ -139,6 +139,53 @@ export function LogExpandedRow({ row, showUnreview = false }: LogExpandedRowProp
               </span>
             </div>
           </div>
+          {(row.radio_id ||
+            row.radio_alias ||
+            row.system_name ||
+            row.tgid ||
+            row.frequency ||
+            (row.extra_metadata && Object.keys(row.extra_metadata).length > 0)) ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#1c2233] pt-2 text-[11px]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+                Radio Metadata
+              </span>
+              {row.radio_id ? (
+                <span className="rounded-sm border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                  RID {row.radio_id}
+                </span>
+              ) : null}
+              {row.radio_alias ? (
+                <span className="rounded-sm border border-teal-500/30 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-300">
+                  {row.radio_alias}
+                </span>
+              ) : null}
+              {row.system_name ? (
+                <span className="rounded-sm border border-sky-500/30 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                  SYS {row.system_name}
+                </span>
+              ) : null}
+              {row.tgid ? (
+                <span className="rounded-sm border border-indigo-500/30 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                  TGID {row.tgid}
+                </span>
+              ) : null}
+              {row.frequency ? (
+                <span className="rounded-sm border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                  {row.frequency} MHz
+                </span>
+              ) : null}
+              {row.extra_metadata
+                ? Object.entries(row.extra_metadata).map(([k, v]) => (
+                    <span
+                      key={k}
+                      className="rounded-sm border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+                    >
+                      {k}: {String(v)}
+                    </span>
+                  ))
+                : null}
+            </div>
+          ) : null}
           {row.classification ? (() => {
             const cls = row.classification
             const seqMeta = getSeqLabelMeta(cls.seq_label)

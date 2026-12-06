@@ -28,6 +28,82 @@ export interface AudioPurgeResult {
   errors: string[]
 }
 
+export interface FieldPolicy {
+  store: boolean
+  show_in_ui: boolean
+  export_csv: boolean
+  send_to_llm: boolean
+}
+
+export type MetadataSourceKind = 'pros' | 'tags' | 'filename'
+export type MetadataMatchMode = 'has_pros' | 'filename_regex' | 'always'
+
+export interface MetadataProfile {
+  id: string
+  name: string
+  enabled: boolean
+  builtin: boolean
+  match_mode: MetadataMatchMode
+  match_pattern: string
+  sources: MetadataSourceKind[]
+  filename_template: string
+  tag_mappings: Record<string, string>
+  talkgroup_template: string
+}
+
+export interface FileMetadataConfig {
+  version: number
+  profiles: MetadataProfile[]
+  fields: Record<string, FieldPolicy>
+}
+
+export interface MetadataFieldCatalogItem {
+  key: string
+  label: string
+  description: string
+  core: boolean
+  pros_key: string | null
+  placeholder: string
+  proscan_specs: string[]
+}
+
+export interface PlaceholderTokenInfo {
+  token: string
+  field: string
+  label: string
+  description: string
+}
+
+export interface MetadataConfigResponse {
+  config: FileMetadataConfig
+  field_catalog: MetadataFieldCatalogItem[]
+  placeholder_tokens: PlaceholderTokenInfo[]
+  proscan_tokens: PlaceholderTokenInfo[]
+}
+
+export interface MetadataUiPolicyResponse {
+  fields: Record<string, FieldPolicy>
+}
+
+export interface MetadataDbPreview {
+  talkgroup: string
+  radio_id: string | null
+  radio_alias: string | null
+  system_name: string | null
+  tgid: string | null
+  frequency: string | null
+  extra_metadata: Record<string, unknown>
+}
+
+export interface MetadataTestResponse {
+  filename: string
+  matched_profile_id: string | null
+  matched_profile_name: string | null
+  raw_sources: Record<string, Record<string, unknown>>
+  resolved_fields: Record<string, string>
+  db_preview: MetadataDbPreview
+}
+
 export const settingsApi = {
   getConfig: () => request<ConfigPayload>('/api/settings/config'),
 
@@ -47,6 +123,56 @@ export const settingsApi = {
 
   purgeAudio: () =>
     request<AudioPurgeResult>('/api/settings/audio-storage/purge', { method: 'POST' }),
+
+  getMetadataConfig: () => request<MetadataConfigResponse>('/api/settings/metadata'),
+
+  getMetadataUiPolicy: () => request<MetadataUiPolicyResponse>('/api/settings/metadata/ui-policy'),
+
+  saveMetadataConfig: (config: FileMetadataConfig) =>
+    request<MetadataConfigResponse>('/api/settings/metadata', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    }),
+
+  resetMetadataConfig: () =>
+    request<MetadataConfigResponse>('/api/settings/metadata/reset', { method: 'POST' }),
+
+  testMetadataConfig: async (args: {
+    file?: File | null
+    filename?: string
+    config?: FileMetadataConfig
+  }): Promise<MetadataTestResponse> => {
+    const fd = new FormData()
+    if (args.filename) fd.append('filename', args.filename)
+    if (args.config) fd.append('config_json', JSON.stringify(args.config))
+    if (args.file) fd.append('file', args.file)
+
+    const token = getToken()
+    const res = await fetch(`${BASE}/api/settings/metadata/test`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: fd,
+    })
+    if (!res.ok) {
+      let detail = `${res.status} ${res.statusText}`
+      try {
+        const body: unknown = await res.json()
+        if (body && typeof body === 'object' && 'detail' in body) {
+          const d = (body as { detail: unknown }).detail
+          detail = typeof d === 'string' ? d : JSON.stringify(d)
+        }
+      } catch {
+        // ignore parse errors
+      }
+      if (res.status === 401) {
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('username')
+      }
+      throw new ApiError(detail, res.status)
+    }
+    return (await res.json()) as MetadataTestResponse
+  },
 }
 
 /** ZIP download — uses fetch so we can read the binary body with Bearer auth. */

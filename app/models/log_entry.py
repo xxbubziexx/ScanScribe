@@ -35,6 +35,12 @@ class LogEntry(Base):
     
     # Optional metadata (for scanner audio)
     talkgroup = Column(String(50), default="N/A")  # Scanner talkgroup/channel
+    radio_id = Column(String(64), nullable=True, index=True)  # Digital unit/radio ID (UID# / FROM)
+    radio_alias = Column(String(128), nullable=True)  # Alias tag / unit description
+    system_name = Column(String(128), nullable=True, index=True)  # Trunked/conventional system name
+    tgid = Column(String(64), nullable=True, index=True)  # Numeric talkgroup ID (TGID / TO)
+    frequency = Column(String(32), nullable=True)  # Channel frequency (+ slot)
+    extra_metadata = Column(Text, nullable=True)  # JSON dict of user-selected extra recorder fields
     
     # Timestamps
     created_at = Column(DateTime(timezone=True), default=utcnow)
