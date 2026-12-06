@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/context/ToastContext'
 import { logsApi } from '@/lib/logs'
 import { errorMessage } from '@/types/api'
 import type { LogListEntry } from '@/types/logs'
+import {
+  formatScorePct,
+  getEntityLabelClasses,
+  getSeqLabelMeta,
+} from '@/pages/DataExplorer/utils/classificationStyles'
 import { formatBytes } from '../utils/formatBytes'
 import { ScAudioPlayer } from './ScAudioPlayer'
 
@@ -133,6 +139,62 @@ export function LogExpandedRow({ row, showUnreview = false }: LogExpandedRowProp
               </span>
             </div>
           </div>
+          {row.classification ? (() => {
+            const cls = row.classification
+            const seqMeta = getSeqLabelMeta(cls.seq_label)
+            const entityEntries = Object.entries(cls.entities || {}).flatMap(([lbl, vals]) =>
+              (vals || []).map((v) => ({ label: lbl, value: v })),
+            )
+            return (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#1c2233] pt-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+                    Classification
+                  </span>
+                  {seqMeta ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${seqMeta.badgeClass}`}
+                      title={seqMeta.label}
+                    >
+                      <span>{seqMeta.label}</span>
+                      {cls.seq_score != null ? (
+                        <span className="opacity-80">{formatScorePct(cls.seq_score)}</span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10px] text-slate-500">Legacy NER</span>
+                  )}
+                  {cls.suppressed_by_noise ? (
+                    <span className="rounded-sm border border-slate-600/50 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[9px] uppercase text-slate-400">
+                      Suppressed
+                    </span>
+                  ) : null}
+                  {entityEntries.slice(0, 6).map((ent, idx) => (
+                    <span
+                      key={`${ent.label}-${idx}`}
+                      className={`rounded-sm border px-1.5 py-0.5 text-[10px] font-medium ${getEntityLabelClasses(
+                        ent.label,
+                      )}`}
+                    >
+                      <span className="font-semibold opacity-75">{ent.label}:</span> {ent.value}
+                    </span>
+                  ))}
+                  {entityEntries.length > 6 ? (
+                    <span className="font-mono text-[10px] text-slate-500">
+                      +{entityEntries.length - 6}
+                    </span>
+                  ) : null}
+                </div>
+                <Link
+                  to={`/data/classifications?log_entry_id=${row.id}`}
+                  className="shrink-0 font-mono text-[11px] font-medium text-sky-300 hover:underline"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  Inspect Span #{cls.span_id} →
+                </Link>
+              </div>
+            )
+          })() : null}
         </div>
 
         <div className={hasAudio ? 'ss-db-expand-body' : ''}>

@@ -174,6 +174,9 @@ export const eventsApi = {
     monitorId?: number
     talkgroup?: string
     logEntryId?: number
+    seqLabel?: string
+    hideNoise?: boolean
+    entityLabel?: string
     q?: string
     dateFrom?: string
     dateTo?: string
@@ -186,6 +189,9 @@ export const eventsApi = {
     if (typeof args.monitorId === 'number') sp.set('monitor_id', String(args.monitorId))
     if (args.talkgroup) sp.set('talkgroup', args.talkgroup)
     if (typeof args.logEntryId === 'number') sp.set('log_entry_id', String(args.logEntryId))
+    if (args.seqLabel) sp.set('seq_label', args.seqLabel)
+    if (args.hideNoise) sp.set('hide_noise', 'true')
+    if (args.entityLabel) sp.set('entity_label', args.entityLabel)
     if (args.q) sp.set('q', args.q)
     if (args.dateFrom) sp.set('date_from', args.dateFrom)
     if (args.dateTo) sp.set('date_to', args.dateTo)
@@ -202,6 +208,9 @@ export const eventsApi = {
     talkgroup?: string
     logEntryId?: number
     spanStoreId?: number
+    seqLabel?: string
+    hideNoise?: boolean
+    maxConfidence?: number
     q?: string
     dateFrom?: string
     dateTo?: string
@@ -216,6 +225,9 @@ export const eventsApi = {
     if (args.talkgroup) sp.set('talkgroup', args.talkgroup)
     if (typeof args.logEntryId === 'number') sp.set('log_entry_id', String(args.logEntryId))
     if (typeof args.spanStoreId === 'number') sp.set('span_store_id', String(args.spanStoreId))
+    if (args.seqLabel) sp.set('seq_label', args.seqLabel)
+    if (args.hideNoise) sp.set('hide_noise', 'true')
+    if (typeof args.maxConfidence === 'number') sp.set('max_confidence', String(args.maxConfidence))
     if (args.q) sp.set('q', args.q)
     if (args.dateFrom) sp.set('date_from', args.dateFrom)
     if (args.dateTo) sp.set('date_to', args.dateTo)

@@ -13,17 +13,10 @@ const TABLE_NAV_ITEMS = [
   },
   {
     key: 'spans',
-    to: '/data/spans',
-    label: 'Span Store',
-    sqlName: 'span_store',
+    to: '/data/classifications',
+    label: 'Entity Classification',
+    sqlName: 'span_store · entity_observations',
     dotClass: 'bg-sky-400',
-  },
-  {
-    key: 'entities',
-    to: '/data/entities',
-    label: 'NER Entities',
-    sqlName: 'entity_observations',
-    dotClass: 'bg-emerald-400',
   },
   {
     key: 'events',
@@ -136,7 +129,7 @@ export function DataExplorerLayout() {
           </div>
           <div className="space-y-0.5">
             <Link
-              to="/data/entities?export=1"
+              to="/data/classifications?view=entities&export=1"
               className="flex items-center justify-between rounded-sm px-2.5 py-1.5 text-xs font-medium text-emerald-300/90 transition hover:bg-emerald-500/10 hover:text-emerald-200"
             >
               <span>NER CSV Exporter</span>
@@ -186,6 +179,25 @@ export function DataExplorerLayout() {
                   )}
                 </dd>
               </div>
+              {data.ner.ner_model_type ? (
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-gray-500">NER Engine</dt>
+                  <dd className="flex items-center gap-1.5 font-mono text-sky-300">
+                    <span>
+                      {data.ner.ner_model_type === 'modernbert'
+                        ? data.ner.ner_is_multitask
+                          ? 'ModernBERT MT'
+                          : 'ModernBERT'
+                        : 'Legacy BERT'}
+                    </span>
+                    {data.ner.ner_device ? (
+                      <span className="rounded-sm border border-sky-500/30 bg-sky-500/10 px-1 py-0 text-[9px] uppercase text-sky-300">
+                        {data.ner.ner_device}
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-gray-500">Ingest (24h)</dt>
                 <dd className="font-mono text-amber-300">

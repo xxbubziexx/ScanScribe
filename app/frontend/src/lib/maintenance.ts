@@ -51,6 +51,9 @@ export interface NerOverviewStats {
   ner_only: boolean
   ner_loaded: boolean
   ner_model_path: string
+  ner_model_type?: string
+  ner_is_multitask?: boolean
+  ner_device?: string
   covered_logs: number
   total_logs: number
   coverage_pct: number

@@ -31,7 +31,7 @@ from ..schemas.maintenance import (
     TalkgroupVolumeItem,
 )
 from ..services.events_worker import is_events_pipeline_active
-from ..services.ner_service import is_loaded as is_ner_loaded
+from ..services.ner_service import _resolve_ner_device, get_model_metadata, is_loaded as is_ner_loaded
 from ..services.redaction_service import scrub_database_ssn
 from ..services.retention import run_retention
 from ..utils.audio_paths import NOT_SAVED
@@ -322,11 +322,15 @@ def get_database_overview(
 
     pipe_cfg = getattr(s.config, "events_pipeline", None)
     coverage_pct = min(100.0, round((covered_logs / total_logs) * 100.0, 1)) if total_logs > 0 else 0.0
+    ner_meta = get_model_metadata() if is_ner_loaded() else {}
     ner = NerOverviewStats(
         pipeline_enabled=is_events_pipeline_active(pipe_cfg),
         ner_only=bool(getattr(pipe_cfg, "ner_only", False)) if pipe_cfg else False,
         ner_loaded=is_ner_loaded(),
         ner_model_path=str(getattr(pipe_cfg, "ner_model_path", "") or "") if pipe_cfg else "",
+        ner_model_type=str(ner_meta.get("model_type") or ""),
+        ner_is_multitask=bool(ner_meta.get("is_multitask", False)),
+        ner_device=_resolve_ner_device(),
         covered_logs=covered_logs,
         total_logs=total_logs,
         coverage_pct=coverage_pct,

@@ -521,3 +521,166 @@ def test_logs_multi_talkgroup_filter_and_export(db_ctx):
     assert len(csv_rows) == 3  # header + 2 matching rows
     exported_tgs = {row[2] for row in csv_rows[1:]}
     assert exported_tgs == {"FIRE-DISP", "EMS-TAC"}
+
+
+def test_modernbert_classification_api_filters_logs_and_csv(db_ctx):
+    """Verify ModernBERT seq_label, confidence, offsets, and filters across span-store, entities, CSV, and logs."""
+    Session, _ = db_ctx
+    now_local = datetime.now()
+    db = Session()
+    try:
+        log_disp = LogEntry(
+            filename="disp.mp3",
+            timestamp=now_local,
+            log_date=now_local.date().isoformat(),
+            duration=6.0,
+            file_size=4096,
+            audio_path="audio_storage/disp.mp3",
+            transcript="Engine 3104 responding to structure fire",
+            confidence=0.95,
+            talkgroup="FIRE-DISP",
+        )
+        log_noise = LogEntry(
+            filename="noise.mp3",
+            timestamp=now_local - timedelta(seconds=10),
+            log_date=now_local.date().isoformat(),
+            duration=1.5,
+            file_size=1024,
+            audio_path="audio_storage/noise.mp3",
+            transcript="Thank you for watching.",
+            confidence=0.80,
+            talkgroup="FIRE-DISP",
+        )
+        log_plain = LogEntry(
+            filename="plain.mp3",
+            timestamp=now_local - timedelta(seconds=20),
+            log_date=now_local.date().isoformat(),
+            duration=2.0,
+            file_size=1024,
+            audio_path="audio_storage/plain.mp3",
+            transcript="Unmonitored channel traffic",
+            confidence=0.90,
+            talkgroup="UNMON",
+        )
+        db.add_all([log_disp, log_noise, log_plain])
+        db.flush()
+
+        mon = Monitor(name="County Fire", enabled=True, talkgroup_ids='["FIRE-DISP"]', keyword_config='["EVT_TYPE"]')
+        db.add(mon)
+        db.flush()
+
+        sp_disp = SpanStore(
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            transcript=log_disp.transcript,
+            units="3104",
+            evt_type="structure fire",
+            seq_label="INITIAL_DISPATCH",
+            seq_score=0.99,
+            suppressed_by_noise=False,
+            log_entry_id=log_disp.id,
+            created_at=datetime.now(timezone.utc),
+        )
+        sp_noise = SpanStore(
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            transcript=log_noise.transcript,
+            seq_label="NOISE_OR_GARBLED",
+            seq_score=0.98,
+            suppressed_by_noise=True,
+            log_entry_id=log_noise.id,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add_all([sp_disp, sp_noise])
+        db.flush()
+
+        db.add_all([
+            EntityObservation(
+                span_store_id=sp_disp.id,
+                monitor_id=mon.id,
+                talkgroup="FIRE-DISP",
+                log_entry_id=log_disp.id,
+                ts=datetime.now(timezone.utc),
+                label="UNIT",
+                canonical="3104",
+                raw="3104",
+                confidence=0.995,
+                start_char=7,
+                end_char=11,
+            ),
+            EntityObservation(
+                span_store_id=sp_disp.id,
+                monitor_id=mon.id,
+                talkgroup="FIRE-DISP",
+                log_entry_id=log_disp.id,
+                ts=datetime.now(timezone.utc),
+                label="EVT_TYPE",
+                canonical="structure fire",
+                raw="structure fire",
+                confidence=0.72,
+                start_char=26,
+                end_char=40,
+            ),
+        ])
+        db.commit()
+        disp_log_id, plain_log_id = log_disp.id, log_plain.id
+    finally:
+        db.close()
+
+    client = TestClient(app)
+
+    # 1. /api/events/span-store filters + observations payload
+    r_spans_all = client.get("/api/events/span-store")
+    assert r_spans_all.status_code == 200
+    assert r_spans_all.json()["total"] == 2
+
+    r_spans_clean = client.get("/api/events/span-store", params={"hide_noise": "true"})
+    assert r_spans_clean.status_code == 200
+    assert r_spans_clean.json()["total"] == 1
+    item0 = r_spans_clean.json()["items"][0]
+    assert item0["seq_label"] == "INITIAL_DISPATCH"
+    assert item0["seq_score"] == pytest.approx(0.99)
+    assert len(item0["observations"]) == 2
+    assert item0["observations"][0]["start_char"] == 7
+    assert item0["observations"][0]["end_char"] == 11
+
+    r_spans_ent = client.get("/api/events/span-store", params={"entity_label": "UNIT"})
+    assert r_spans_ent.status_code == 200
+    assert r_spans_ent.json()["total"] == 1
+
+    # 2. /api/events/entities max_confidence + parent seq_label join + sorting by confidence
+    r_ent_low = client.get("/api/events/entities", params={"max_confidence": 0.75})
+    assert r_ent_low.status_code == 200
+    ent_data = r_ent_low.json()
+    assert ent_data["total"] == 1
+    assert ent_data["items"][0]["raw"] == "structure fire"
+    assert ent_data["items"][0]["seq_label"] == "INITIAL_DISPATCH"
+    assert ent_data["items"][0]["confidence"] == pytest.approx(0.72)
+
+    # 3. Export CSV includes confidence, seq_label, seq_score (Mode 3) and avg_confidence (Mode 4)
+    r_csv3 = client.post(
+        "/api/events/entities/export-csv",
+        json={"labels": ["UNIT", "EVT_TYPE"], "include_context": True, "deduplicate": False, "max_confidence": 0.8},
+    )
+    assert r_csv3.status_code == 200
+    csv3_rows = list(csv.DictReader(io.StringIO(r_csv3.text)))
+    assert len(csv3_rows) == 1
+    assert csv3_rows[0]["seq_label"] == "INITIAL_DISPATCH"
+    assert csv3_rows[0]["confidence"] == "0.7200"
+
+    r_csv4 = client.post(
+        "/api/events/entities/export-csv",
+        json={"labels": ["UNIT"], "include_context": True, "deduplicate": True, "seq_label": "INITIAL_DISPATCH"},
+    )
+    assert r_csv4.status_code == 200
+    csv4_rows = list(csv.DictReader(io.StringIO(r_csv4.text)))
+    assert len(csv4_rows) == 1
+    assert csv4_rows[0]["avg_confidence"] == "0.9950"
+
+    # 4. /api/logs includes compact classification summary only when SpanStore row exists
+    r_logs = client.get("/api/logs")
+    assert r_logs.status_code == 200
+    logs_by_id = {row["id"]: row for row in r_logs.json()["logs"]}
+    assert logs_by_id[disp_log_id]["classification"]["seq_label"] == "INITIAL_DISPATCH"
+    assert logs_by_id[disp_log_id]["classification"]["entities"]["UNIT"] == ["3104"]
+    assert logs_by_id[plain_log_id]["classification"] is None

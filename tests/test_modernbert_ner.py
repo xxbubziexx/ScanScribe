@@ -13,12 +13,18 @@ import app.models  # noqa: F401 - register ORM models
 from app.config import Config, EventsPipelineConfig
 from app.database import Base
 from app.main import app
-from app.models.event import Event, Monitor, SpanStore
+from app.models.event import EntityObservation, Event, Monitor, SpanStore
 from app.models.log_entry import LogEntry
 from app.models.user import User
 from app.routes.auth import get_current_user
 from app.services import ner_service
 from app.services.events.pipeline import process_transcript_for_monitor
+from app.services.events.spans import (
+    _build_ner_to_transcript_index_map,
+    _map_ner_span_to_transcript,
+    entity_observations_from_entities,
+    span_store_from_entities,
+)
 from app.services.events_router_engine import build_user_prompt
 from app.services.ner_multitask_model import (
     CANONICAL_NER_ENTITY_TYPES,
@@ -410,5 +416,89 @@ def test_pipeline_skips_empty_dispatch_ack_chatter_with_open_event():
         assert mock_router.route_transcript.call_count == 0
         assert mock_debug.call_args.kwargs["action"] == "local_skip_chatter"
         assert mock_debug.call_args.kwargs["seq_label"] == "DISPATCH_ACKNOWLEDGE"
+    finally:
+        eng.dispose()
+
+
+def test_offset_mapping_and_pipeline_persists_classification_columns():
+    transcript = "  3104, Redbud Street  "
+    idx_map = _build_ner_to_transcript_index_map(transcript, strip_commas=True)
+    # Cleaned string is "3104 Redbud Street": "3104" is 0..4 -> transcript[2:6], "Redbud Street" is 5..18 -> transcript[8:21]
+    assert _map_ner_span_to_transcript(transcript, 0, 4, idx_map) == (2, 6)
+    assert _map_ner_span_to_transcript(transcript, 5, 18, idx_map) == (8, 21)
+    assert transcript[2:6] == "3104"
+    assert transcript[8:21] == "Redbud Street"
+
+    eng, Session = _sqlite_session()
+    try:
+        db = Session()
+        mon = Monitor(name="Fire", talkgroup_ids='["FIRE-DISP"]', keyword_config='["EVT_TYPE"]', enabled=True)
+        db.add(mon)
+        db.flush()
+        le = LogEntry(
+            filename="disp.wav",
+            talkgroup="FIRE-DISP",
+            transcript="Engine 3104, 147 Redbud Street structure fire",
+            timestamp=datetime(2026, 12, 5, 12, 10, 0),
+        )
+        db.add(le)
+        db.commit()
+        mon_id, le_id = mon.id, le.id
+        db.close()
+
+        app_cfg = Config(
+            events_pipeline=EventsPipelineConfig(
+                enabled=True,
+                ner_only=True,
+                ner_model_path="./models/incident_modernbert_multitask",
+                ner_strip_commas=True,
+            )
+        )
+        mock_settings = MagicMock()
+        mock_settings.config = app_cfg
+
+        # Cleaned text after strip_commas=True is "Engine 3104 147 Redbud Street structure fire"
+        analysis = {
+            "seq_label": "INITIAL_DISPATCH",
+            "seq_score": 0.985,
+            "seq_scores": {"INITIAL_DISPATCH": 0.985},
+            "entities": {"UNIT": ["3104"], "ADDRESS": ["147 Redbud Street"], "EVT_TYPE": ["structure fire"]},
+            "raw_output": [
+                {"entity_group": "UNIT", "word": "3104", "start": 7, "end": 11, "score": 0.992},
+                {"entity_group": "ADDRESS", "word": "147 Redbud Street", "start": 12, "end": 29, "score": 0.971},
+                {"entity_group": "EVT_TYPE", "word": "structure fire", "start": 30, "end": 44, "score": 0.955},
+            ],
+            "suppressed_by_noise": False,
+            "latency_ms": 14.0,
+        }
+
+        with (
+            patch("app.services.events.pipeline.EventsSessionLocal", Session),
+            patch("app.services.events.pipeline.LogsSessionLocal", Session),
+            patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
+            patch("app.services.events.pipeline.analyze_transcript", return_value=analysis),
+        ):
+            process_transcript_for_monitor(
+                monitor_id=mon_id,
+                talkgroup="FIRE-DISP",
+                transcript="Engine 3104, 147 Redbud Street structure fire",
+                log_entry_id=le_id,
+                log_timestamp=datetime(2026, 12, 5, 12, 10, 0),
+            )
+
+        verify_db = Session()
+        span = verify_db.query(SpanStore).one()
+        assert span.seq_label == "INITIAL_DISPATCH"
+        assert round(span.seq_score, 3) == 0.985
+        assert span.suppressed_by_noise is False
+
+        obs_by_lbl = {o.label: o for o in verify_db.query(EntityObservation).all()}
+        assert round(obs_by_lbl["UNIT"].confidence, 3) == 0.992
+        assert span.transcript[obs_by_lbl["UNIT"].start_char:obs_by_lbl["UNIT"].end_char] == "3104"
+        assert round(obs_by_lbl["ADDRESS"].confidence, 3) == 0.971
+        assert span.transcript[obs_by_lbl["ADDRESS"].start_char:obs_by_lbl["ADDRESS"].end_char] == "147 Redbud Street"
+        assert round(obs_by_lbl["EVT_TYPE"].confidence, 3) == 0.955
+        assert span.transcript[obs_by_lbl["EVT_TYPE"].start_char:obs_by_lbl["EVT_TYPE"].end_char] == "structure fire"
+        verify_db.close()
     finally:
         eng.dispose()

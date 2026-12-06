@@ -3,6 +3,18 @@ from typing import List, Optional
 from pydantic import BaseModel, Field, ConfigDict
 
 
+class SpanEntityHighlight(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    label: str
+    raw: str
+    canonical: str
+    confidence: Optional[float] = None
+    start_char: Optional[int] = None
+    end_char: Optional[int] = None
+
+
 class SpanStoreItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -17,8 +29,12 @@ class SpanStoreItem(BaseModel):
     addresses: Optional[str] = None
     status: Optional[str] = None
     time_mentions: Optional[str] = None
+    seq_label: Optional[str] = None
+    seq_score: Optional[float] = None
+    suppressed_by_noise: bool = False
     created_at: Optional[str] = None
     attached_event_ids: List[str] = Field(default_factory=list)
+    observations: List[SpanEntityHighlight] = Field(default_factory=list)
 
 
 class SpanStoreListResponse(BaseModel):
@@ -38,6 +54,11 @@ class EntityObservationItem(BaseModel):
     label: str
     canonical: str
     raw: str
+    confidence: Optional[float] = None
+    start_char: Optional[int] = None
+    end_char: Optional[int] = None
+    seq_label: Optional[str] = None
+    seq_score: Optional[float] = None
 
 
 class EntityObservationListResponse(BaseModel):
@@ -56,6 +77,9 @@ class EntityCsvExportRequest(BaseModel):
     talkgroup: Optional[str] = Field(default=None, max_length=255)
     log_entry_id: Optional[int] = Field(default=None, ge=1)
     span_store_id: Optional[int] = Field(default=None, ge=1)
+    seq_label: Optional[str] = Field(default=None, max_length=32)
+    hide_noise: bool = False
+    max_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     q: Optional[str] = Field(default=None, max_length=500)
     date_from: Optional[str] = None
     date_to: Optional[str] = None

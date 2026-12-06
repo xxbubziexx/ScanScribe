@@ -178,7 +178,14 @@ def process_transcript_for_monitor(
 
         try:
             span_row = span_store_from_entities(
-                monitor_id, talkgroup or "", transcript, log_entry_id, entities
+                monitor_id,
+                talkgroup or "",
+                transcript,
+                log_entry_id,
+                entities,
+                seq_label=seq_label,
+                seq_score=seq_score,
+                suppressed_by_noise=suppressed_by_noise,
             )
             events_db.add(span_row)
             events_db.flush()
@@ -191,6 +198,9 @@ def process_transcript_for_monitor(
                     log_entry_id=log_entry_id,
                     entities=entities,
                     ts=log_timestamp if isinstance(log_timestamp, datetime) else None,
+                    raw_output=raw_output,
+                    transcript=transcript,
+                    strip_commas=strip_commas,
                 )
                 extracted_count = sum(len(v) for v in entities.values() if v)
                 if extracted_count > 0 and len(obs_rows) == 0:

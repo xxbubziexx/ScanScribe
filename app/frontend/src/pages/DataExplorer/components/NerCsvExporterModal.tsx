@@ -8,6 +8,9 @@ export interface NerExporterActiveFilters {
   talkgroup?: string
   logEntryId?: number
   spanStoreId?: number
+  seqLabel?: string
+  hideNoise?: boolean
+  maxConfidence?: number
   q?: string
   dateFrom?: string
   dateTo?: string
@@ -56,6 +59,9 @@ export function NerCsvExporterModal({
         'label',
         'raw',
         'canonical',
+        'confidence',
+        'seq_label',
+        'seq_score',
         'talkgroup',
         'monitor_id',
         'span_store_id',
@@ -64,7 +70,7 @@ export function NerCsvExporterModal({
       ]
     }
     if (includeContext && deduplicate) {
-      return ['label', 'raw', 'count', 'talkgroups', 'first_seen', 'last_seen']
+      return ['label', 'raw', 'count', 'avg_confidence', 'talkgroups', 'first_seen', 'last_seen']
     }
     if (!includeContext && deduplicate) {
       if (singleLabel) return includeCounts ? ['raw', 'count'] : ['raw']
@@ -90,6 +96,11 @@ export function NerCsvExporterModal({
   if (activeFilters.q) activeFilterSummary.push(`Search: "${activeFilters.q}"`)
   if (activeFilters.spanStoreId) activeFilterSummary.push(`Span #${activeFilters.spanStoreId}`)
   if (activeFilters.logEntryId) activeFilterSummary.push(`Log #${activeFilters.logEntryId}`)
+  if (activeFilters.seqLabel) activeFilterSummary.push(`Class: ${activeFilters.seqLabel}`)
+  if (activeFilters.hideNoise) activeFilterSummary.push('Hide Noise')
+  if (typeof activeFilters.maxConfidence === 'number') {
+    activeFilterSummary.push(`Conf <= ${Math.round(activeFilters.maxConfidence * 100)}%`)
+  }
 
   const handleExport = async () => {
     if (selectedLabels.length === 0) {
@@ -113,6 +124,9 @@ export function NerCsvExporterModal({
         talkgroup: useSelected ? undefined : activeFilters.talkgroup || undefined,
         log_entry_id: useSelected ? undefined : activeFilters.logEntryId,
         span_store_id: useSelected ? undefined : activeFilters.spanStoreId,
+        seq_label: useSelected ? undefined : activeFilters.seqLabel || undefined,
+        hide_noise: useSelected ? false : Boolean(activeFilters.hideNoise),
+        max_confidence: useSelected ? undefined : activeFilters.maxConfidence,
         q: useSelected ? undefined : activeFilters.q || undefined,
         date_from: useSelected ? undefined : activeFilters.dateFrom || undefined,
         date_to: useSelected ? undefined : activeFilters.dateTo || undefined,

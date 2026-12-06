@@ -1,3 +1,11 @@
+export interface LogClassificationSummary {
+  span_id: number
+  seq_label: string | null
+  seq_score: number | null
+  suppressed_by_noise: boolean
+  entities: Record<string, string[]>
+}
+
 /** Transcription log row from GET /api/logs (see app/routes/logs.py). */
 export interface LogListEntry {
   id: number
@@ -13,6 +21,7 @@ export interface LogListEntry {
   created_at: string | null
   is_reviewed: boolean
   corrected_transcript: string | null
+  classification?: LogClassificationSummary | null
 }
 
 export interface LogsListResponse {

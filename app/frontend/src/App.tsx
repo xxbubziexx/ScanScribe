@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider } from '@/context/AuthContext'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { LoginPage } from '@/pages/Login/LoginPage'
@@ -14,8 +14,7 @@ import { DatabasePage } from '@/pages/Database/DatabasePage'
 import { DatasetPage } from '@/pages/DataExplorer/DatasetPage'
 import { DataExplorerLayout } from '@/pages/DataExplorer/DataExplorerLayout'
 import { EventsTable } from '@/pages/DataExplorer/Tables/EventsTable'
-import { SpansTable } from '@/pages/DataExplorer/Tables/SpansTable'
-import { EntitiesTable } from '@/pages/DataExplorer/Tables/EntitiesTable'
+import { EntityClassificationPage } from '@/pages/DataExplorer/EntityClassificationPage'
 import { EventsLayout } from '@/pages/Events/EventsLayout'
 import { EventsIncidentsPage } from '@/pages/Events/IncidentsPage'
 import { EventsMonitorsPage } from '@/pages/Events/EventsMonitorsPage'
@@ -34,6 +33,16 @@ function SettingsFallback() {
       <span className="ss-splash-text">Loading settings…</span>
     </div>
   )
+}
+
+function ClassificationRedirect({ defaultView }: { defaultView: 'spans' | 'entities' }) {
+  const { search } = useLocation()
+  const sp = new URLSearchParams(search)
+  if (defaultView === 'entities' && !sp.has('view')) {
+    sp.set('view', 'entities')
+  }
+  const qs = sp.toString()
+  return <Navigate to={`/data/classifications${qs ? `?${qs}` : ''}`} replace />
 }
 
 export default function App() {
@@ -59,7 +68,7 @@ export default function App() {
               <Route path="monitors" element={<EventsMonitorsPage />} />
               <Route path="debug" element={<EventsDebugPage />} />
             </Route>
-            <Route path="span-store" element={<Navigate to="/data/spans" replace />} />
+            <Route path="span-store" element={<Navigate to="/data/classifications" replace />} />
           </Route>
 
           {/* Desktop-only Admin Routes */}
@@ -67,8 +76,9 @@ export default function App() {
             <Route path="/data" element={<DataExplorerLayout />}>
               <Route index element={<Navigate to="logs" replace />} />
               <Route path="events" element={<EventsTable />} />
-              <Route path="spans" element={<SpansTable />} />
-              <Route path="entities" element={<EntitiesTable />} />
+              <Route path="classifications" element={<EntityClassificationPage />} />
+              <Route path="spans" element={<ClassificationRedirect defaultView="spans" />} />
+              <Route path="entities" element={<ClassificationRedirect defaultView="entities" />} />
               <Route path="logs" element={<DatabasePage />} />
               <Route path="dataset" element={<DatasetPage />} />
             </Route>

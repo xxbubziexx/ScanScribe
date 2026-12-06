@@ -37,6 +37,7 @@ export interface MonitorDeleteImpactResponse {
 
 export interface NerLabelsResponse {
   labels: string[]
+  seq_labels?: string[]
 }
 
 /** One row from GET /api/events/debug (pipeline NER / LLM debug log). */
@@ -139,6 +140,16 @@ export interface EventDetailResponse {
   transcripts: EventTranscript[]
 }
 
+export interface SpanEntityHighlight {
+  id: number
+  label: string
+  raw: string
+  canonical: string
+  confidence?: number | null
+  start_char?: number | null
+  end_char?: number | null
+}
+
 export interface SpanStoreRow {
   id: number
   monitor_id: number
@@ -151,8 +162,12 @@ export interface SpanStoreRow {
   addresses: string | null
   status: string | null
   time_mentions: string | null
+  seq_label?: string | null
+  seq_score?: number | null
+  suppressed_by_noise?: boolean
   created_at: string | null
   attached_event_ids: string[]
+  observations?: SpanEntityHighlight[]
 }
 
 export interface SpanStoreListResponse {
@@ -170,6 +185,11 @@ export interface EntityObservationItem {
   label: string
   canonical: string
   raw: string
+  confidence?: number | null
+  start_char?: number | null
+  end_char?: number | null
+  seq_label?: string | null
+  seq_score?: number | null
 }
 
 export interface EntityObservationListResponse {
@@ -187,6 +207,9 @@ export interface EntityCsvExportRequest {
   talkgroup?: string
   log_entry_id?: number
   span_store_id?: number
+  seq_label?: string
+  hide_noise?: boolean
+  max_confidence?: number
   q?: string
   date_from?: string
   date_to?: string

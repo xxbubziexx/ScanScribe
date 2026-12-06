@@ -17,6 +17,7 @@ from sqlalchemy import or_
 from ..config import get_settings
 from ..database import get_logs_db
 from ..models.user import User
+from ..models.event import SpanStore
 from ..models.log_entry import LogEntry
 from ..services.redaction_service import redact_ssn
 from ..utils.audio_paths import NOT_SAVED, is_saved, resolve_audio_file
@@ -46,6 +47,32 @@ def _apply_talkgroup_filter(query, talkgroups: Optional[List[str]]):
     if len(others) == 1:
         return query.filter(LogEntry.talkgroup == others[0])
     return query.filter(LogEntry.talkgroup.in_(others))
+
+
+def _split_csv_entities(raw: Optional[str]) -> List[str]:
+    return [part.strip() for part in (raw or "").split(",") if part and part.strip()]
+
+
+def _serialize_log_classification(span: Optional[SpanStore]) -> Optional[dict]:
+    """Serialize compact SpanStore ModernBERT classification + NER entities for a LogEntry."""
+    if span is None:
+        return None
+    raw_groups = (
+        ("EVT_TYPE", span.evt_type),
+        ("UNIT", span.units),
+        ("ADDRESS", span.addresses),
+        ("LOC", span.locations),
+        ("STATUS", span.status),
+        ("TIME", span.time_mentions),
+    )
+    entities = {lbl: parts for lbl, raw in raw_groups if (parts := _split_csv_entities(raw))}
+    return {
+        "span_id": span.id,
+        "seq_label": span.seq_label,
+        "seq_score": span.seq_score,
+        "suppressed_by_noise": bool(span.suppressed_by_noise),
+        "entities": entities,
+    }
 
 
 @router.get("")
@@ -101,7 +128,20 @@ async def get_logs(
     # Apply pagination
     offset = (page - 1) * page_size
     logs = query.offset(offset).limit(page_size).all()
-    
+
+    # Batch-fetch latest SpanStore classification per visible log_entry_id
+    span_by_log: dict[int, SpanStore] = {}
+    page_log_ids = [log.id for log in logs]
+    if page_log_ids:
+        for sp in (
+            db.query(SpanStore)
+            .filter(SpanStore.log_entry_id.in_(page_log_ids))
+            .order_by(SpanStore.id.desc())
+            .all()
+        ):
+            if sp.log_entry_id is not None and sp.log_entry_id not in span_by_log:
+                span_by_log[sp.log_entry_id] = sp
+
     # Format results
     logs_data = []
     for log in logs:
@@ -118,7 +158,8 @@ async def get_logs(
             "log_date": log.log_date,
             "is_reviewed": log.is_reviewed,
             "corrected_transcript": log.corrected_transcript,
-            "created_at": log.created_at.isoformat() if log.created_at else None
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+            "classification": _serialize_log_classification(span_by_log.get(log.id)),
         })
     
     return {

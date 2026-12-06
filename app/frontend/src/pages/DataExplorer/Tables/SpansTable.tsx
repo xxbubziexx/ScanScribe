@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { eventsApi } from '@/lib/events'
@@ -9,21 +9,39 @@ import { useToast } from '@/context/ToastContext'
 import type { SpanStoreRow } from '@/types/events'
 import { ColResizeHandle, useResizableColumns } from '../hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '../components/WorkbenchRefreshControl'
+import { HighlightedTranscript } from '../components/HighlightedTranscript'
+import { NerCsvExporterModal } from '../components/NerCsvExporterModal'
+import {
+  CANONICAL_ENTITY_LABELS,
+  CANONICAL_SEQ_LABELS,
+  confidenceTone,
+  formatScorePct,
+  getEntityLabelClasses,
+  getSeqLabelMeta,
+} from '../utils/classificationStyles'
 
 const PAGE_SIZES = [25, 50, 100] as const
 
 const DEFAULT_COL_WIDTHS = {
-  id: 72,
-  monitor: 135,
-  log_entry: 95,
-  talkgroup: 175,
-  ner: 230,
-  transcript: 280,
-  events: 120,
-  created: 155,
+  id: 70,
+  monitor: 130,
+  log_entry: 88,
+  talkgroup: 165,
+  seq_class: 165,
+  ner: 225,
+  transcript: 270,
+  events: 110,
+  created: 150,
 } as const
 
 type SpansCol = keyof typeof DEFAULT_COL_WIDTHS
+
+export interface SpansTableProps {
+  title?: string
+  subtitle?: string
+  headerSlot?: ReactNode
+  onSwitchToEntities?: (spanId: number) => void
+}
 
 function formatTime(iso: string | null | undefined) {
   if (!iso) return '—'
@@ -52,34 +70,24 @@ function nerChips(row: SpanStoreRow) {
   return chips
 }
 
-function getLabelColor(label: string) {
-  switch (label.toUpperCase()) {
-    case 'EVT_TYPE':
-      return 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-    case 'UNIT':
-      return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-    case 'LOC':
-    case 'ADDRESS':
-      return 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-    case 'STATUS':
-      return 'bg-purple-500/15 text-purple-300 border-purple-500/30'
-    case 'TIME':
-      return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-    default:
-      return 'bg-gray-500/15 text-gray-300 border-gray-500/30'
-  }
-}
-
 function copyToClipboard(text: string, onSuccess: () => void) {
   void navigator.clipboard.writeText(text).then(onSuccess)
 }
 
-export function SpansTable() {
+export function SpansTable({
+  title = 'Span Store',
+  subtitle = 'span_store',
+  headerSlot,
+  onSwitchToEntities,
+}: SpansTableProps = {}) {
   const { addToast } = useToast()
   const [searchParams] = useSearchParams()
   const [monitorId, setMonitorId] = useState<string>('')
   const [talkgroup, setTalkgroup] = useState<string>(() => searchParams.get('talkgroup') ?? '')
   const [logEntryId, setLogEntryId] = useState<string>(() => searchParams.get('log_entry_id') ?? '')
+  const [seqLabel, setSeqLabel] = useState<string>(() => searchParams.get('seq_label') ?? '')
+  const [entityLabel, setEntityLabel] = useState<string>(() => searchParams.get('label') ?? '')
+  const [hideNoise, setHideNoise] = useState<boolean>(false)
   const [search, setSearch] = useState<string>('')
   const [debouncedSearch, setDebouncedSearch] = useState<string>('')
   const [dateFrom, setDateFrom] = useState<string>('')
@@ -90,6 +98,7 @@ export function SpansTable() {
   const [page, setPage] = useState<number>(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [jsonViewId, setJsonViewId] = useState<number | null>(null)
+  const [exporterOpen, setExporterOpen] = useState<boolean>(false)
 
   const activeDatesQuery = useQuery({
     queryKey: ['database-active-dates'],
@@ -105,13 +114,34 @@ export function SpansTable() {
 
   useEffect(() => {
     setPage(1)
-  }, [monitorId, talkgroup, logEntryId, debouncedSearch, dateFrom, dateTo, sortBy, sortOrder, pageSize])
+  }, [
+    monitorId,
+    talkgroup,
+    logEntryId,
+    seqLabel,
+    entityLabel,
+    hideNoise,
+    debouncedSearch,
+    dateFrom,
+    dateTo,
+    sortBy,
+    sortOrder,
+    pageSize,
+  ])
 
   const monitorsQuery = useQuery({
     queryKey: ['events-monitors'],
     queryFn: () => eventsApi.monitors(),
     staleTime: 60_000,
   })
+
+  const labelsQuery = useQuery({
+    queryKey: ['ner-labels'],
+    queryFn: () => eventsApi.nerLabels(),
+    staleTime: 5 * 60_000,
+  })
+  const availableEntityLabels = labelsQuery.data?.labels ?? [...CANONICAL_ENTITY_LABELS]
+  const availableSeqLabels = labelsQuery.data?.seq_labels ?? [...CANONICAL_SEQ_LABELS]
 
   const monitorById = useMemo(() => {
     const m = new Map<number, string>()
@@ -132,6 +162,9 @@ export function SpansTable() {
       monitorId,
       talkgroup,
       logEntryFilter,
+      seqLabel,
+      entityLabel,
+      hideNoise,
       debouncedSearch,
       dateFrom,
       dateTo,
@@ -143,6 +176,9 @@ export function SpansTable() {
         monitorId: monitorId ? Number.parseInt(monitorId, 10) : undefined,
         talkgroup: talkgroup.trim() || undefined,
         logEntryId: logEntryFilter,
+        seqLabel: seqLabel || undefined,
+        hideNoise,
+        entityLabel: entityLabel || undefined,
         q: debouncedSearch.trim() || undefined,
         dateFrom: dateFrom.trim() || undefined,
         dateTo: dateTo.trim() || undefined,
@@ -174,7 +210,15 @@ export function SpansTable() {
   }
 
   const hasFilters = Boolean(
-    monitorId || talkgroup.trim() || logEntryId.trim() || search.trim() || dateFrom || dateTo,
+    monitorId ||
+      talkgroup.trim() ||
+      logEntryId.trim() ||
+      seqLabel ||
+      entityLabel ||
+      hideNoise ||
+      search.trim() ||
+      dateFrom ||
+      dateTo,
   )
   const {
     widths: colWidths,
@@ -189,6 +233,9 @@ export function SpansTable() {
     setMonitorId('')
     setTalkgroup('')
     setLogEntryId('')
+    setSeqLabel('')
+    setEntityLabel('')
+    setHideNoise(false)
     setSearch('')
     setDebouncedSearch('')
     setDateFrom('')
@@ -198,15 +245,16 @@ export function SpansTable() {
   return (
     <div className="ss-workbench-pane">
       <div className="ss-workbench-header">
-        <div className="flex items-center gap-2.5">
-          <h2 className="text-sm font-semibold tracking-tight text-slate-100">Span Store</h2>
-          <span className="font-mono text-[11px] text-slate-500">span_store</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-sm font-semibold tracking-tight text-slate-100">{title}</h2>
+          <span className="font-mono text-[11px] text-slate-500">{subtitle}</span>
           <span className="ss-events-pill-tiny font-mono">
             {total.toLocaleString()} span{total === 1 ? '' : 's'}
           </span>
+          {headerSlot}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {hasCustomWidths && (
             <button
               type="button"
@@ -225,11 +273,28 @@ export function SpansTable() {
               Clear Filters
             </button>
           )}
+          <button
+            type="button"
+            className="ss-btn-primary h-8 px-3 text-xs cursor-pointer"
+            onClick={() => setExporterOpen(true)}
+          >
+            Export NER CSV
+          </button>
           <WorkbenchRefreshControl
             total={listQuery.data?.total}
             dataUpdatedAt={listQuery.dataUpdatedAt}
             isFetching={listQuery.isFetching}
-            filterKey={JSON.stringify([monitorId, talkgroup, logEntryId, debouncedSearch, dateFrom, dateTo])}
+            filterKey={JSON.stringify([
+              monitorId,
+              talkgroup,
+              logEntryId,
+              seqLabel,
+              entityLabel,
+              hideNoise,
+              debouncedSearch,
+              dateFrom,
+              dateTo,
+            ])}
             onRefresh={async () => {
               const res = await listQuery.refetch()
               return res.data?.total
@@ -246,7 +311,7 @@ export function SpansTable() {
           </label>
           <select
             id="span-monitor"
-            className="ss-select h-8 min-w-[9.5rem] text-xs"
+            className="ss-select h-8 min-w-[9rem] text-xs"
             value={monitorId}
             onChange={(e) => setMonitorId(e.target.value)}
           >
@@ -260,13 +325,52 @@ export function SpansTable() {
         </div>
 
         <div>
+          <label className="ss-form-label" htmlFor="span-seq-class">
+            Call Class
+          </label>
+          <select
+            id="span-seq-class"
+            className="ss-select h-8 min-w-[9.5rem] text-xs"
+            value={seqLabel}
+            onChange={(e) => setSeqLabel(e.target.value)}
+          >
+            <option value="">All Classes</option>
+            {availableSeqLabels.map((lbl) => (
+              <option key={lbl} value={lbl}>
+                {lbl}
+              </option>
+            ))}
+            <option value="UNCLASSIFIED">Unclassified (Legacy)</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="ss-form-label" htmlFor="span-entity-label">
+            Entity Type
+          </label>
+          <select
+            id="span-entity-label"
+            className="ss-select h-8 min-w-[7.5rem] text-xs"
+            value={entityLabel}
+            onChange={(e) => setEntityLabel(e.target.value)}
+          >
+            <option value="">All Entities</option>
+            {availableEntityLabels.map((lbl) => (
+              <option key={lbl} value={lbl}>
+                {lbl}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
           <label className="ss-form-label" htmlFor="span-tg">
             Talkgroup
           </label>
           <input
             id="span-tg"
             type="search"
-            className="ss-input h-8 w-36 text-xs"
+            className="ss-input h-8 w-32 text-xs"
             placeholder="contains…"
             value={talkgroup}
             onChange={(e) => setTalkgroup(e.target.value)}
@@ -281,7 +385,7 @@ export function SpansTable() {
             id="span-log"
             type="text"
             inputMode="numeric"
-            className="ss-input h-8 w-24 text-xs font-mono"
+            className="ss-input h-8 w-20 text-xs font-mono"
             placeholder="1234"
             value={logEntryId}
             onChange={(e) => setLogEntryId(e.target.value)}
@@ -300,7 +404,7 @@ export function SpansTable() {
           />
         </div>
 
-        <div className="min-w-[12rem] flex-1">
+        <div className="min-w-[11rem] flex-1">
           <label className="ss-form-label" htmlFor="span-search">
             Transcript
           </label>
@@ -313,6 +417,16 @@ export function SpansTable() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+
+        <label className="flex h-8 cursor-pointer items-center gap-1.5 self-end rounded-sm border border-[#273045] bg-[#0f131f] px-2.5 text-xs text-slate-300 hover:border-[#3a4766]">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-sky-500 cursor-pointer"
+            checked={hideNoise}
+            onChange={(e) => setHideNoise(e.target.checked)}
+          />
+          <span>Hide Noise</span>
+        </label>
       </div>
 
       <div className="ss-workbench-grid-wrap">
@@ -343,6 +457,7 @@ export function SpansTable() {
               <col style={{ width: `${colWidths.monitor}px` }} />
               <col style={{ width: `${colWidths.log_entry}px` }} />
               <col style={{ width: `${colWidths.talkgroup}px` }} />
+              <col style={{ width: `${colWidths.seq_class}px` }} />
               <col style={{ width: `${colWidths.ner}px` }} />
               <col style={{ width: `${colWidths.transcript}px` }} />
               <col style={{ width: `${colWidths.events}px` }} />
@@ -389,6 +504,16 @@ export function SpansTable() {
                     isActive={activeResizeCol === 'talkgroup'}
                     onMouseDown={(e) => startResize('talkgroup', e)}
                     onDoubleClick={() => resetColumn('talkgroup')}
+                  />
+                </th>
+                <th className="cursor-pointer select-none" onClick={() => toggleSort('seq_score')}>
+                  Call Class {renderSortIndicator('seq_score')}
+                  <ColResizeHandle
+                    col="seq_class"
+                    label="Call Class"
+                    isActive={activeResizeCol === 'seq_class'}
+                    onMouseDown={(e) => startResize('seq_class', e)}
+                    onDoubleClick={() => resetColumn('seq_class')}
                   />
                 </th>
                 <th>
@@ -466,14 +591,43 @@ export function SpansTable() {
                         {row.talkgroup || '—'}
                       </td>
                       <td>
+                        {(() => {
+                          const seqMeta = getSeqLabelMeta(row.seq_label)
+                          if (!seqMeta) {
+                            return <span className="font-mono text-[10px] text-slate-600">—</span>
+                          }
+                          return (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${seqMeta.badgeClass}`}
+                                title={`${seqMeta.label}${row.seq_score != null ? ` (${formatScorePct(row.seq_score)})` : ''}`}
+                              >
+                                <span>{seqMeta.shortLabel}</span>
+                                {row.seq_score != null ? (
+                                  <span className="opacity-80">{formatScorePct(row.seq_score)}</span>
+                                ) : null}
+                              </span>
+                              {row.suppressed_by_noise ? (
+                                <span
+                                  className="rounded-sm border border-slate-600/50 bg-slate-800/80 px-1 py-0 font-mono text-[9px] uppercase text-slate-400"
+                                  title="NER suppressed due to NOISE_OR_GARBLED classification"
+                                >
+                                  SUPP
+                                </span>
+                              ) : null}
+                            </div>
+                          )
+                        })()}
+                      </td>
+                      <td>
                         {chips.length === 0 ? (
-                          <span className="text-gray-600">none</span>
+                          <span className="text-gray-600">{row.suppressed_by_noise ? 'suppressed' : 'none'}</span>
                         ) : (
                           <div className="flex flex-wrap gap-1">
                             {chips.slice(0, 4).map((c, i) => (
                               <span
                                 key={`${c.label}-${i}`}
-                                className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium border ${getLabelColor(
+                                className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium border ${getEntityLabelClasses(
                                   c.label,
                                 )}`}
                                 title={`${c.label}: ${c.value}`}
@@ -514,11 +668,29 @@ export function SpansTable() {
 
                     {isOpen ? (
                       <tr>
-                        <td colSpan={9} className="border-t border-white/10 bg-black/30 p-4">
+                        <td colSpan={10} className="border-t border-white/10 bg-black/30 p-4">
                           <div className="space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono text-xs text-sky-300">Span #{row.id}</span>
+                                {(() => {
+                                  const seqMeta = getSeqLabelMeta(row.seq_label)
+                                  return seqMeta ? (
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${seqMeta.badgeClass}`}
+                                    >
+                                      <span>{seqMeta.label}</span>
+                                      {row.seq_score != null ? (
+                                        <span>{formatScorePct(row.seq_score)}</span>
+                                      ) : null}
+                                    </span>
+                                  ) : null
+                                })()}
+                                {row.suppressed_by_noise ? (
+                                  <span className="rounded-sm border border-slate-600/50 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+                                    NER Suppressed
+                                  </span>
+                                ) : null}
                                 <span className="text-gray-500">·</span>
                                 <span className="text-xs text-gray-400">
                                   Monitor: {monitorById.get(row.monitor_id) ?? row.monitor_id}
@@ -531,6 +703,15 @@ export function SpansTable() {
                                 )}
                               </div>
                               <div className="flex items-center gap-2">
+                                {onSwitchToEntities ? (
+                                  <button
+                                    type="button"
+                                    className="ss-btn-ghost text-xs text-emerald-300"
+                                    onClick={() => onSwitchToEntities(row.id)}
+                                  >
+                                    View Entities
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   className="ss-btn-ghost text-xs"
@@ -554,27 +735,42 @@ export function SpansTable() {
 
                             <div>
                               <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                                Full Transcript
+                                Full Transcript {(row.observations?.length ?? 0) > 0 ? '(Highlighted NER Spans)' : ''}
                               </span>
-                              <p className="mt-1.5 whitespace-pre-wrap rounded-sm border border-white/10 bg-white/[0.02] p-3 text-xs leading-relaxed text-gray-200">
-                                {row.transcript?.trim() || '—'}
-                              </p>
+                              <HighlightedTranscript text={row.transcript} observations={row.observations} />
                             </div>
 
-                            {chips.length > 0 ? (
+                            {(row.observations && row.observations.length > 0) || chips.length > 0 ? (
                               <div>
                                 <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
                                   Extracted NER Observations
                                 </span>
                                 <div className="mt-2 flex flex-wrap gap-1.5">
-                                  {chips.map((c, i) => (
-                                    <span
-                                      key={`${c.label}-${i}-full`}
-                                      className={`rounded-sm px-2 py-1 text-xs border ${getLabelColor(c.label)}`}
-                                    >
-                                      <span className="opacity-75 font-semibold">{c.label}:</span> {c.value}
-                                    </span>
-                                  ))}
+                                  {row.observations && row.observations.length > 0
+                                    ? row.observations.map((obs) => (
+                                        <span
+                                          key={obs.id}
+                                          className={`inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs border ${getEntityLabelClasses(
+                                            obs.label,
+                                          )}`}
+                                        >
+                                          <span className="opacity-75 font-semibold">{obs.label}:</span>
+                                          <span>{obs.raw}</span>
+                                          {obs.confidence != null ? (
+                                            <span className={`font-mono text-[10px] ${confidenceTone(obs.confidence)}`}>
+                                              {formatScorePct(obs.confidence)}
+                                            </span>
+                                          ) : null}
+                                        </span>
+                                      ))
+                                    : chips.map((c, i) => (
+                                        <span
+                                          key={`${c.label}-${i}-full`}
+                                          className={`rounded-sm px-2 py-1 text-xs border ${getEntityLabelClasses(c.label)}`}
+                                        >
+                                          <span className="opacity-75 font-semibold">{c.label}:</span> {c.value}
+                                        </span>
+                                      ))}
                                 </div>
                               </div>
                             ) : null}
@@ -666,6 +862,24 @@ export function SpansTable() {
           </button>
         </div>
       </div>
+      <NerCsvExporterModal
+        open={exporterOpen}
+        onClose={() => setExporterOpen(false)}
+        availableLabels={availableEntityLabels}
+        selectedIds={new Set<number>()}
+        defaultScope="filters"
+        activeFilters={{
+          monitorId: monitorId ? Number.parseInt(monitorId, 10) : undefined,
+          talkgroup: talkgroup.trim() || undefined,
+          logEntryId: logEntryFilter,
+          seqLabel: seqLabel || undefined,
+          hideNoise,
+          q: debouncedSearch.trim() || undefined,
+          dateFrom: dateFrom.trim() || undefined,
+          dateTo: dateTo.trim() || undefined,
+          initialLabel: entityLabel || undefined,
+        }}
+      />
     </div>
   )
 }

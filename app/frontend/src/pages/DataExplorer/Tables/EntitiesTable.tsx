@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { eventsApi } from '@/lib/events'
@@ -10,21 +10,37 @@ import type { EntityObservationItem } from '@/types/events'
 import { NerCsvExporterModal } from '../components/NerCsvExporterModal'
 import { ColResizeHandle, useResizableColumns } from '../hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '../components/WorkbenchRefreshControl'
+import {
+  CANONICAL_ENTITY_LABELS,
+  CANONICAL_SEQ_LABELS,
+  confidenceTone,
+  formatScorePct,
+  getEntityLabelTextClass,
+  getSeqLabelMeta,
+} from '../utils/classificationStyles'
 
 const PAGE_SIZES = [25, 50, 100] as const
 
 const DEFAULT_COL_WIDTHS = {
-  id: 68,
-  monitor: 135,
-  label: 105,
-  raw: 240,
-  talkgroup: 185,
-  span_id: 88,
-  log_id: 88,
-  observed: 155,
+  id: 66,
+  monitor: 125,
+  seq_class: 140,
+  label: 96,
+  raw: 225,
+  conf: 76,
+  talkgroup: 170,
+  span_id: 82,
+  log_id: 82,
+  observed: 148,
 } as const
 
 type EntitiesCol = keyof typeof DEFAULT_COL_WIDTHS
+
+export interface EntitiesTableProps {
+  title?: string
+  subtitle?: string
+  headerSlot?: ReactNode
+}
 
 function formatTime(iso: string | null | undefined) {
   if (!iso) return '—'
@@ -33,33 +49,22 @@ function formatTime(iso: string | null | undefined) {
   return d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
 }
 
-function getLabelBadgeClass(label: string) {
-  switch (label.toUpperCase()) {
-    case 'EVT_TYPE':
-      return 'text-amber-300'
-    case 'UNIT':
-      return 'text-emerald-300'
-    case 'LOC':
-    case 'ADDRESS':
-      return 'text-sky-300'
-    case 'STATUS':
-      return 'text-purple-300'
-    case 'TIME':
-      return 'text-indigo-300'
-    default:
-      return 'text-gray-300'
-  }
-}
-
 function copyToClipboard(text: string, onSuccess: () => void) {
   void navigator.clipboard.writeText(text).then(onSuccess)
 }
 
-export function EntitiesTable() {
+export function EntitiesTable({
+  title = 'NER Entity Observations',
+  subtitle = 'entity_observations',
+  headerSlot,
+}: EntitiesTableProps = {}) {
   const { addToast } = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
   const [monitorId, setMonitorId] = useState<string>('')
   const [label, setLabel] = useState<string>(() => searchParams.get('label') ?? '')
+  const [seqLabel, setSeqLabel] = useState<string>(() => searchParams.get('seq_label') ?? '')
+  const [maxConfidence, setMaxConfidence] = useState<string>('')
+  const [hideNoise, setHideNoise] = useState<boolean>(false)
   const [talkgroup, setTalkgroup] = useState<string>(() => searchParams.get('talkgroup') ?? '')
   const [logEntryId, setLogEntryId] = useState<string>(() => searchParams.get('log_entry_id') ?? '')
   const [spanStoreId, setSpanStoreId] = useState<string>(() => searchParams.get('span_store_id') ?? '')
@@ -100,7 +105,22 @@ export function EntitiesTable() {
 
   useEffect(() => {
     setPage(1)
-  }, [monitorId, label, talkgroup, logEntryId, spanStoreId, debouncedSearch, dateFrom, dateTo, sortBy, sortOrder, pageSize])
+  }, [
+    monitorId,
+    label,
+    seqLabel,
+    maxConfidence,
+    hideNoise,
+    talkgroup,
+    logEntryId,
+    spanStoreId,
+    debouncedSearch,
+    dateFrom,
+    dateTo,
+    sortBy,
+    sortOrder,
+    pageSize,
+  ])
 
   const monitorsQuery = useQuery({
     queryKey: ['events-monitors'],
@@ -127,6 +147,7 @@ export function EntitiesTable() {
 
   const spanStoreFilter = spanStoreId.trim() ? Number.parseInt(spanStoreId, 10) : undefined
   const spanStoreInvalid = spanStoreId.trim() !== '' && !Number.isFinite(spanStoreFilter)
+  const maxConfValue = maxConfidence ? Number.parseFloat(maxConfidence) : undefined
 
   const listQuery = useQuery({
     queryKey: [
@@ -135,6 +156,9 @@ export function EntitiesTable() {
       pageSize,
       monitorId,
       label,
+      seqLabel,
+      maxConfValue,
+      hideNoise,
       talkgroup,
       logEntryFilter,
       spanStoreFilter,
@@ -151,6 +175,9 @@ export function EntitiesTable() {
         talkgroup: talkgroup.trim() || undefined,
         logEntryId: logEntryFilter,
         spanStoreId: spanStoreFilter,
+        seqLabel: seqLabel || undefined,
+        hideNoise,
+        maxConfidence: maxConfValue,
         q: debouncedSearch.trim() || undefined,
         dateFrom: dateFrom.trim() || undefined,
         dateTo: dateTo.trim() || undefined,
@@ -166,7 +193,8 @@ export function EntitiesTable() {
   const total = listQuery.data?.total ?? 0
   const rows = listQuery.data?.items ?? []
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  const availableLabels = labelsQuery.data?.labels ?? ['EVT_TYPE', 'LOC', 'ADDRESS', 'UNIT', 'STATUS', 'TIME']
+  const availableLabels = labelsQuery.data?.labels ?? [...CANONICAL_ENTITY_LABELS]
+  const availableSeqLabels = labelsQuery.data?.seq_labels ?? [...CANONICAL_SEQ_LABELS]
 
   const pageIds = useMemo(() => rows.map((r) => r.id), [rows])
   const selectedOnPageCount = useMemo(
@@ -205,7 +233,17 @@ export function EntitiesTable() {
   }, [allOnPageSelected, pageIds])
 
   const hasFilters = Boolean(
-    monitorId || label || talkgroup.trim() || logEntryId.trim() || spanStoreId.trim() || search.trim() || dateFrom || dateTo,
+    monitorId ||
+      label ||
+      seqLabel ||
+      maxConfidence ||
+      hideNoise ||
+      talkgroup.trim() ||
+      logEntryId.trim() ||
+      spanStoreId.trim() ||
+      search.trim() ||
+      dateFrom ||
+      dateTo,
   )
   const {
     widths: colWidths,
@@ -219,6 +257,9 @@ export function EntitiesTable() {
   const clearFilters = () => {
     setMonitorId('')
     setLabel('')
+    setSeqLabel('')
+    setMaxConfidence('')
+    setHideNoise(false)
     setTalkgroup('')
     setLogEntryId('')
     setSpanStoreId('')
@@ -245,12 +286,13 @@ export function EntitiesTable() {
   return (
     <div className="ss-workbench-pane">
       <div className="ss-workbench-header">
-        <div className="flex items-center gap-2.5">
-          <h2 className="text-sm font-semibold tracking-tight text-slate-100">NER Entity Observations</h2>
-          <span className="font-mono text-[11px] text-slate-500">entity_observations</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-sm font-semibold tracking-tight text-slate-100">{title}</h2>
+          <span className="font-mono text-[11px] text-slate-500">{subtitle}</span>
           <span className="ss-events-pill-tiny font-mono">
             {total.toLocaleString()} observation{total === 1 ? '' : 's'}
           </span>
+          {headerSlot}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -336,6 +378,42 @@ export function EntitiesTable() {
         </div>
 
         <div>
+          <label className="ss-form-label" htmlFor="entity-seq-class">
+            Call Class
+          </label>
+          <select
+            id="entity-seq-class"
+            className="ss-select h-8 min-w-[9rem] text-xs"
+            value={seqLabel}
+            onChange={(e) => setSeqLabel(e.target.value)}
+          >
+            <option value="">All Classes</option>
+            {availableSeqLabels.map((lbl) => (
+              <option key={lbl} value={lbl}>
+                {lbl}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="ss-form-label" htmlFor="entity-max-conf">
+            Max Conf.
+          </label>
+          <select
+            id="entity-max-conf"
+            className="ss-select h-8 min-w-[6.5rem] text-xs"
+            value={maxConfidence}
+            onChange={(e) => setMaxConfidence(e.target.value)}
+          >
+            <option value="">Any Conf.</option>
+            <option value="0.90">≤ 90%</option>
+            <option value="0.75">≤ 75%</option>
+            <option value="0.60">≤ 60%</option>
+          </select>
+        </div>
+
+        <div>
           <label className="ss-form-label" htmlFor="entity-tg">
             Talkgroup
           </label>
@@ -404,6 +482,16 @@ export function EntitiesTable() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+
+        <label className="flex h-8 cursor-pointer items-center gap-1.5 self-end rounded-sm border border-[#273045] bg-[#0f131f] px-2.5 text-xs text-slate-300 hover:border-[#3a4766]">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-emerald-500 cursor-pointer"
+            checked={hideNoise}
+            onChange={(e) => setHideNoise(e.target.checked)}
+          />
+          <span>Hide Noise</span>
+        </label>
       </div>
 
       {selectedIds.size > 0 && (
@@ -460,8 +548,10 @@ export function EntitiesTable() {
               <col style={{ width: '32px' }} />
               <col style={{ width: `${colWidths.id}px` }} />
               <col style={{ width: `${colWidths.monitor}px` }} />
+              <col style={{ width: `${colWidths.seq_class}px` }} />
               <col style={{ width: `${colWidths.label}px` }} />
               <col style={{ width: `${colWidths.raw}px` }} />
+              <col style={{ width: `${colWidths.conf}px` }} />
               <col style={{ width: `${colWidths.talkgroup}px` }} />
               <col style={{ width: `${colWidths.span_id}px` }} />
               <col style={{ width: `${colWidths.log_id}px` }} />
@@ -500,6 +590,16 @@ export function EntitiesTable() {
                     onDoubleClick={() => resetColumn('monitor')}
                   />
                 </th>
+                <th>
+                  Call Class
+                  <ColResizeHandle
+                    col="seq_class"
+                    label="Call Class"
+                    isActive={activeResizeCol === 'seq_class'}
+                    onMouseDown={(e) => startResize('seq_class', e)}
+                    onDoubleClick={() => resetColumn('seq_class')}
+                  />
+                </th>
                 <th className="cursor-pointer select-none" onClick={() => toggleSort('label')}>
                   Label {renderSortIndicator('label')}
                   <ColResizeHandle
@@ -518,6 +618,16 @@ export function EntitiesTable() {
                     isActive={activeResizeCol === 'raw'}
                     onMouseDown={(e) => startResize('raw', e)}
                     onDoubleClick={() => resetColumn('raw')}
+                  />
+                </th>
+                <th className="cursor-pointer select-none" onClick={() => toggleSort('confidence')}>
+                  Conf. {renderSortIndicator('confidence')}
+                  <ColResizeHandle
+                    col="conf"
+                    label="Conf."
+                    isActive={activeResizeCol === 'conf'}
+                    onMouseDown={(e) => startResize('conf', e)}
+                    onDoubleClick={() => resetColumn('conf')}
                   />
                 </th>
                 <th className="cursor-pointer select-none" onClick={() => toggleSort('talkgroup')}>
@@ -593,8 +703,24 @@ export function EntitiesTable() {
                         {monitorById.get(row.monitor_id) ?? `Monitor #${row.monitor_id}`}
                       </td>
                       <td>
+                        {(() => {
+                          const seqMeta = getSeqLabelMeta(row.seq_label)
+                          if (!seqMeta) {
+                            return <span className="font-mono text-[10px] text-slate-600">—</span>
+                          }
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${seqMeta.badgeClass}`}
+                              title={`${seqMeta.label}${row.seq_score != null ? ` (${formatScorePct(row.seq_score)})` : ''}`}
+                            >
+                              <span>{seqMeta.shortLabel}</span>
+                            </span>
+                          )
+                        })()}
+                      </td>
+                      <td>
                         <span
-                          className={`font-bold uppercase text-[11px] tracking-wide ${getLabelBadgeClass(
+                          className={`font-bold uppercase text-[11px] tracking-wide ${getEntityLabelTextClass(
                             row.label,
                           )}`}
                         >
@@ -604,15 +730,18 @@ export function EntitiesTable() {
                       <td className="truncate font-semibold text-slate-100" title={row.raw}>
                         {row.raw}
                       </td>
+                      <td className={`whitespace-nowrap font-mono font-semibold ${confidenceTone(row.confidence)}`}>
+                        {formatScorePct(row.confidence)}
+                      </td>
                       <td className="truncate font-semibold text-sky-300/90" title={row.talkgroup ?? ''}>
                         {row.talkgroup || '—'}
                       </td>
                       <td className="whitespace-nowrap font-mono">
                         <Link
-                          to={`/data/spans?log_entry_id=${row.log_entry_id ?? ''}`}
+                          to={`/data/classifications?log_entry_id=${row.log_entry_id ?? ''}`}
                           className="font-medium text-sky-300 hover:underline"
                           onClick={(e) => e.stopPropagation()}
-                          title="Open in Spans table"
+                          title="Inspect parent span in By Transmission view"
                         >
                           #{row.span_store_id}
                         </Link>
@@ -636,19 +765,34 @@ export function EntitiesTable() {
 
                     {isOpen ? (
                       <tr>
-                        <td colSpan={10} className="border-t border-white/10 bg-black/30 p-4">
+                        <td colSpan={12} className="border-t border-white/10 bg-black/30 p-4">
                           <div className="space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2">
                               <div className="flex items-center gap-2">
                                 <span className="font-mono text-xs text-emerald-300">Observation #{row.id}</span>
                                 <span className="text-gray-500">·</span>
                                 <span
-                                  className={`font-semibold uppercase text-[11px] tracking-wide ${getLabelBadgeClass(
+                                  className={`font-semibold uppercase text-[11px] tracking-wide ${getEntityLabelTextClass(
                                     row.label,
                                   )}`}
                                 >
                                   {row.label}
                                 </span>
+                                {row.confidence != null ? (
+                                  <span className={`font-mono text-xs font-semibold ${confidenceTone(row.confidence)}`}>
+                                    {formatScorePct(row.confidence)}
+                                  </span>
+                                ) : null}
+                                {(() => {
+                                  const seqMeta = getSeqLabelMeta(row.seq_label)
+                                  return seqMeta ? (
+                                    <span
+                                      className={`rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${seqMeta.badgeClass}`}
+                                    >
+                                      {seqMeta.label}
+                                    </span>
+                                  ) : null
+                                })()}
                                 <span className="text-gray-500">·</span>
                                 <span className="text-xs text-gray-400">
                                   Monitor: {monitorById.get(row.monitor_id) ?? row.monitor_id}
@@ -809,6 +953,9 @@ export function EntitiesTable() {
           talkgroup: talkgroup.trim() || undefined,
           logEntryId: logEntryFilter,
           spanStoreId: spanStoreFilter,
+          seqLabel: seqLabel || undefined,
+          hideNoise,
+          maxConfidence: maxConfValue,
           q: debouncedSearch.trim() || undefined,
           dateFrom: dateFrom.trim() || undefined,
           dateTo: dateTo.trim() || undefined,

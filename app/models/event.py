@@ -1,7 +1,7 @@
 """Events pipeline models (Worker/Master LLM per monitor) bound to unified Base."""
 import json
 from typing import List
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Boolean, Float, Index
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Boolean, Float, Index, text
 from sqlalchemy.orm import relationship
 
 from ..database import Base, utcnow
@@ -119,6 +119,9 @@ class SpanStore(Base):
     time_mentions = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     log_entry_id = Column(Integer, ForeignKey("log_entries.id", ondelete="SET NULL"), nullable=True, index=True)
+    seq_label = Column(String(32), nullable=True, index=True)
+    seq_score = Column(Float, nullable=True)
+    suppressed_by_noise = Column(Boolean, nullable=False, default=False, server_default=text("0"))
 
     monitor = relationship("Monitor")
     log_entry = relationship("LogEntry")
@@ -142,6 +145,9 @@ class EntityObservation(Base):
     label = Column(String(32), nullable=False, index=True)
     canonical = Column(String(500), nullable=False, index=True)
     raw = Column(String(500), nullable=False)
+    confidence = Column(Float, nullable=True)
+    start_char = Column(Integer, nullable=True)
+    end_char = Column(Integer, nullable=True)
 
     span_store = relationship("SpanStore")
     monitor = relationship("Monitor")

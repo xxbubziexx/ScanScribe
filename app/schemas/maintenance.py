@@ -72,6 +72,9 @@ class NerOverviewStats(BaseModel):
     ner_only: bool = False
     ner_loaded: bool = False
     ner_model_path: str = ""
+    ner_model_type: str = ""
+    ner_is_multitask: bool = False
+    ner_device: str = "cpu"
     covered_logs: int = 0
     total_logs: int = 0
     coverage_pct: float = 0.0

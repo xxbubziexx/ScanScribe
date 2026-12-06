@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastProvider } from '@/context/ToastContext'
 import { DataExplorerLayout } from '@/pages/DataExplorer/DataExplorerLayout'
+import { EntityClassificationPage } from '@/pages/DataExplorer/EntityClassificationPage'
 import { DatabasePage } from '@/pages/Database/DatabasePage'
 import { EntitiesTable } from '@/pages/DataExplorer/Tables/EntitiesTable'
 import { maintenanceApi } from '@/lib/maintenance'
@@ -42,6 +43,7 @@ vi.mock('@/lib/events', () => ({
     monitors: vi.fn(),
     nerLabels: vi.fn(),
     entities: vi.fn(),
+    spanStore: vi.fn(),
   },
   downloadEntitiesCsv: vi.fn(),
 }))
@@ -94,7 +96,10 @@ describe('Database Workbench Suite', () => {
         pipeline_enabled: true,
         ner_only: true,
         ner_loaded: true,
-        ner_model_path: './models/incident_ner_v1',
+        ner_model_path: './models/incident_modernbert_multitask',
+        ner_model_type: 'modernbert',
+        ner_is_multitask: true,
+        ner_device: 'cuda',
         covered_logs: 120,
         total_logs: 150,
         coverage_pct: 80.0,
@@ -110,16 +115,18 @@ describe('Database Workbench Suite', () => {
 
     expect(screen.queryByRole('link', { name: /overview/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Transmissions/i })).toHaveAttribute('href', '/data/logs')
-    expect(screen.getByRole('link', { name: /Span Store/i })).toHaveAttribute('href', '/data/spans')
-    expect(screen.getByRole('link', { name: /NER Entities/i })).toHaveAttribute('href', '/data/entities')
+    expect(screen.getByRole('link', { name: /Entity Classification/i })).toHaveAttribute('href', '/data/classifications')
+    expect(screen.queryByRole('link', { name: /Span Store/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /NER Entities/i })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Events/i })).toHaveAttribute('href', '/data/events')
     expect(screen.getByRole('link', { name: /Fine-Tuning Dataset/i })).toHaveAttribute('href', '/data/dataset')
 
     expect(await screen.findByText('NER-Only')).toBeInTheDocument()
+    expect(screen.getByText('ModernBERT MT')).toBeInTheDocument()
+    expect(screen.getByText('cuda')).toBeInTheDocument()
     expect(screen.getByText('80.0%')).toBeInTheDocument()
     expect(screen.getByText('42 clips')).toBeInTheDocument()
     expect(screen.getByText('150')).toBeInTheDocument()
-    expect(screen.getByText('310')).toBeInTheDocument()
   })
 
   it('supports cross-page row selection and bulk audio ZIP download in DatabasePage', async () => {
@@ -465,5 +472,195 @@ describe('Database Workbench Suite', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(await screen.findByText('+0')).toBeInTheDocument()
+  })
+
+  it('expands a Transmissions row to show the compact inspector drawer', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-11-24'] })
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['Fire Dispatch'] })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [
+        {
+          id: 404,
+          filename: 'inspect_404.mp3',
+          talkgroup: 'Fire Dispatch',
+          timestamp: '2026-11-24T12:00:00',
+          duration: 3.67,
+          file_size: 55194,
+          confidence: 0.61,
+          transcript: 'Two-five.',
+          audio_path: 'audio_storage/2026/11/24/inspect_404.wav',
+          log_date: '2026-11-24',
+          created_at: '2026-11-24T12:00:00Z',
+          is_reviewed: true,
+          corrected_transcript: 'Two-five.',
+        },
+      ],
+    })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    const cells = await screen.findAllByText('Two-five.')
+    fireEvent.click(cells[0])
+
+    expect((await screen.findAllByText('#404')).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('3.67s').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Reviewed').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByRole('button', { name: 'Accept & Save' }).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByRole('textbox')[0]).toHaveValue('Two-five.')
+  })
+
+  it('tracks relative last refreshed time and +N new entries delta on Refresh', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-11-24'] })
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['Fire Dispatch'] })
+    vi.mocked(logsApi.list).mockResolvedValueOnce({
+      total: 100,
+      page: 1,
+      page_size: 50,
+      total_pages: 2,
+      logs: [
+        {
+          id: 501,
+          filename: 'refresh_1.mp3',
+          talkgroup: 'Fire Dispatch',
+          timestamp: '2026-11-24T12:00:00',
+          duration: 3.1,
+          file_size: 1024,
+          confidence: 0.9,
+          transcript: 'Initial clip',
+          audio_path: 'audio_storage/2026/11/24/refresh_1.wav',
+          log_date: '2026-11-24',
+          created_at: '2026-11-24T12:00:00Z',
+          is_reviewed: false,
+          corrected_transcript: null,
+        },
+      ],
+    })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    expect(await screen.findByText('100 rows')).toBeInTheDocument()
+    expect(screen.getByText(/Last refreshed:/)).toBeInTheDocument()
+    expect(screen.getByText('just now')).toBeInTheDocument()
+    expect(screen.queryByText('+16')).not.toBeInTheDocument()
+
+    vi.mocked(logsApi.list).mockResolvedValueOnce({
+      total: 116,
+      page: 1,
+      page_size: 50,
+      total_pages: 3,
+      logs: [
+        {
+          id: 517,
+          filename: 'refresh_17.mp3',
+          talkgroup: 'Fire Dispatch',
+          timestamp: '2026-11-24T12:05:00',
+          duration: 4.0,
+          file_size: 2048,
+          confidence: 0.93,
+          transcript: 'Newer clip',
+          audio_path: 'audio_storage/2026/11/24/refresh_17.wav',
+          log_date: '2026-11-24',
+          created_at: '2026-11-24T12:05:00Z',
+          is_reviewed: false,
+          corrected_transcript: null,
+        },
+      ],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByText('+16')).toBeInTheDocument()
+    expect(screen.getByText('116 rows')).toBeInTheDocument()
+
+    vi.mocked(logsApi.list).mockResolvedValueOnce({
+      total: 116,
+      page: 1,
+      page_size: 50,
+      total_pages: 3,
+      logs: [],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('+0')).toBeInTheDocument()
+  })
+
+  it('renders unified Entity Classification workbench with By Transmission highlights and By Entity toggle', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-05'] })
+    vi.mocked(eventsApi.monitors).mockResolvedValue([
+      { id: 1, name: 'County Fire', enabled: true, talkgroup_ids: ['FIRE-DISP'], start_event_labels: ['EVT_TYPE'] },
+    ])
+    vi.mocked(eventsApi.nerLabels).mockResolvedValue({
+      labels: ['ADDRESS', 'EVT_TYPE', 'LOC', 'STATUS', 'TIME', 'UNIT'],
+      seq_labels: ['DISPATCH_ACKNOWLEDGE', 'DISPATCH_TO_UNIT', 'INITIAL_DISPATCH', 'NOISE_OR_GARBLED', 'UNIT_ACKNOWLEDGE', 'UNIT_TO_DISPATCH', 'UNIT_TO_UNIT'],
+    })
+    vi.mocked(eventsApi.spanStore).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 77,
+          monitor_id: 1,
+          talkgroup: 'FIRE-DISP',
+          log_entry_id: 301,
+          transcript: 'Engine 3104 responding to structure fire',
+          evt_type: 'structure fire',
+          units: '3104',
+          locations: null,
+          addresses: null,
+          status: null,
+          time_mentions: null,
+          seq_label: 'INITIAL_DISPATCH',
+          seq_score: 0.99,
+          suppressed_by_noise: false,
+          created_at: '2026-12-05T12:00:00Z',
+          attached_event_ids: [],
+          observations: [
+            {
+              id: 801,
+              label: 'UNIT',
+              raw: '3104',
+              canonical: '3104',
+              confidence: 0.98,
+              start_char: 7,
+              end_char: 11,
+            },
+          ],
+        },
+      ],
+    })
+    vi.mocked(eventsApi.entities).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 801,
+          span_store_id: 77,
+          monitor_id: 1,
+          talkgroup: 'FIRE-DISP',
+          log_entry_id: 301,
+          ts: '2026-12-05T12:00:00Z',
+          label: 'UNIT',
+          canonical: '3104',
+          raw: '3104',
+          confidence: 0.98,
+          seq_label: 'INITIAL_DISPATCH',
+          seq_score: 0.99,
+        },
+      ],
+    })
+
+    wrap(<EntityClassificationPage />, ['/data/classifications'])
+
+    expect(await screen.findByText('INIT DISP')).toBeInTheDocument()
+    const spanRowCell = await screen.findByText('#77')
+    fireEvent.click(spanRowCell)
+    expect(await screen.findByText(/Highlighted NER Spans/i)).toBeInTheDocument()
+    expect(screen.getByText('UNIT 98%')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'By Entity' }))
+    expect(await screen.findByText('98%')).toBeInTheDocument()
+    expect(screen.getByText('INIT DISP')).toBeInTheDocument()
   })
 })

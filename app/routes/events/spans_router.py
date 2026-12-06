@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ...database import get_events_db
@@ -18,6 +18,7 @@ from ...schemas.event import (
     EntityCsvExportRequest,
     EntityObservationItem,
     EntityObservationListResponse,
+    SpanEntityHighlight,
     SpanStoreItem,
     SpanStoreListResponse,
 )
@@ -27,23 +28,44 @@ from .common import iso_utc
 router = APIRouter()
 
 
+def _apply_span_seq_filters(qry, seq_label: Optional[str], hide_noise: bool):
+    """Apply ModernBERT sequence classification and noise-exclusion filters on SpanStore."""
+    clean_seq = seq_label.strip().upper() if seq_label and seq_label.strip() else None
+    if clean_seq == "UNCLASSIFIED":
+        qry = qry.filter(SpanStore.seq_label.is_(None))
+    elif clean_seq:
+        qry = qry.filter(SpanStore.seq_label == clean_seq)
+    if hide_noise:
+        qry = qry.filter(
+            or_(SpanStore.seq_label.is_(None), SpanStore.seq_label != "NOISE_OR_GARBLED"),
+            SpanStore.suppressed_by_noise.is_not(True),
+        )
+    return qry
+
+
 @router.get("/span-store", response_model=SpanStoreListResponse)
 @router.get("/spans", response_model=SpanStoreListResponse)
 async def list_span_store(
     monitor_id: Optional[int] = Query(None, ge=1),
     talkgroup: Optional[str] = Query(None, max_length=255),
     log_entry_id: Optional[int] = Query(None, ge=1),
+    seq_label: Optional[str] = Query(None, max_length=32),
+    hide_noise: bool = Query(False),
+    entity_label: Optional[str] = Query(None, max_length=32),
     q: Optional[str] = Query(None, max_length=500, description="Substring search in transcript"),
     date_from: Optional[str] = Query(None, description="Start date (YYYY-MM-DD) inclusive"),
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD) inclusive"),
-    sort_by: Optional[str] = Query("id", pattern="^(id|created_at|talkgroup|log_entry_id|status|evt_type)$"),
+    sort_by: Optional[str] = Query(
+        "id",
+        pattern="^(id|created_at|talkgroup|log_entry_id|status|evt_type|seq_label|seq_score)$",
+    ),
     sort_order: Optional[str] = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_events_db),
 ):
-    """Browse span_store rows (NER + transcript per ingest)."""
+    """Browse span_store rows (ModernBERT classification + NER + transcript per ingest)."""
     qry = db.query(SpanStore)
     if monitor_id is not None:
         qry = qry.filter(SpanStore.monitor_id == monitor_id)
@@ -51,6 +73,15 @@ async def list_span_store(
         qry = qry.filter(SpanStore.talkgroup.ilike(f"%{talkgroup.strip()}%"))
     if log_entry_id is not None:
         qry = qry.filter(SpanStore.log_entry_id == log_entry_id)
+    qry = _apply_span_seq_filters(qry, seq_label, hide_noise)
+    if entity_label and entity_label.strip():
+        qry = qry.filter(
+            SpanStore.id.in_(
+                db.query(EntityObservation.span_store_id).filter(
+                    EntityObservation.label == entity_label.strip().upper()
+                )
+            )
+        )
     if date_from and date_from.strip():
         qry = qry.filter(SpanStore.created_at >= f"{date_from.strip()} 00:00:00")
     if date_to and date_to.strip():
@@ -67,6 +98,7 @@ async def list_span_store(
 
     rows = qry.offset(offset).limit(limit).all()
     log_ids = sorted({r.log_entry_id for r in rows if r.log_entry_id is not None})
+    span_ids = [r.id for r in rows]
     attached_by_log: Dict[int, List[str]] = defaultdict(list)
     if log_ids:
         for lid, eid in (
@@ -77,6 +109,27 @@ async def list_span_store(
         ):
             if lid is not None and eid:
                 attached_by_log[int(lid)].append(eid)
+
+    obs_by_span: Dict[int, List[SpanEntityHighlight]] = defaultdict(list)
+    if span_ids:
+        for obs in (
+            db.query(EntityObservation)
+            .filter(EntityObservation.span_store_id.in_(span_ids))
+            .order_by(EntityObservation.start_char.asc().nullslast(), EntityObservation.id.asc())
+            .all()
+        ):
+            obs_by_span[obs.span_store_id].append(
+                SpanEntityHighlight(
+                    id=obs.id,
+                    label=obs.label,
+                    raw=obs.raw,
+                    canonical=obs.canonical,
+                    confidence=obs.confidence,
+                    start_char=obs.start_char,
+                    end_char=obs.end_char,
+                )
+            )
+
     items: List[SpanStoreItem] = []
     for r in rows:
         lid = r.log_entry_id
@@ -93,8 +146,12 @@ async def list_span_store(
                 addresses=r.addresses,
                 status=r.status,
                 time_mentions=r.time_mentions,
+                seq_label=r.seq_label,
+                seq_score=r.seq_score,
+                suppressed_by_noise=bool(r.suppressed_by_noise),
                 created_at=iso_utc(r.created_at, assume_utc=True),
                 attached_event_ids=sorted(set(attached_by_log.get(lid, []))) if lid else [],
+                observations=obs_by_span.get(r.id, []),
             )
         )
     return SpanStoreListResponse(items=items, total=total)
@@ -107,10 +164,16 @@ async def list_entities(
     talkgroup: Optional[str] = Query(None, max_length=255),
     log_entry_id: Optional[int] = Query(None, ge=1),
     span_store_id: Optional[int] = Query(None, ge=1),
+    seq_label: Optional[str] = Query(None, max_length=32),
+    hide_noise: bool = Query(False),
+    max_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
     q: Optional[str] = Query(None, max_length=500, description="Search canonical or raw text"),
     date_from: Optional[str] = Query(None, description="Start date (YYYY-MM-DD) inclusive"),
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD) inclusive"),
-    sort_by: Optional[str] = Query("id", pattern="^(id|ts|label|canonical|raw|talkgroup|log_entry_id|span_store_id)$"),
+    sort_by: Optional[str] = Query(
+        "id",
+        pattern="^(id|ts|label|canonical|raw|talkgroup|log_entry_id|span_store_id|confidence)$",
+    ),
     sort_order: Optional[str] = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -118,26 +181,22 @@ async def list_entities(
     db: Session = Depends(get_events_db),
 ):
     """Browse entity_observations rows with filtering, sorting, and pagination."""
-    qry = db.query(EntityObservation)
-    if monitor_id is not None:
-        qry = qry.filter(EntityObservation.monitor_id == monitor_id)
-    if label and label.strip():
-        qry = qry.filter(EntityObservation.label == label.strip().upper())
-    if talkgroup and talkgroup.strip():
-        qry = qry.filter(EntityObservation.talkgroup.ilike(f"%{talkgroup.strip()}%"))
-    if log_entry_id is not None:
-        qry = qry.filter(EntityObservation.log_entry_id == log_entry_id)
-    if span_store_id is not None:
-        qry = qry.filter(EntityObservation.span_store_id == span_store_id)
-    if date_from and date_from.strip():
-        qry = qry.filter(EntityObservation.ts >= f"{date_from.strip()} 00:00:00")
-    if date_to and date_to.strip():
-        qry = qry.filter(EntityObservation.ts <= f"{date_to.strip()} 23:59:59.999999")
-    if q and q.strip():
-        term = f"%{q.strip()}%"
-        qry = qry.filter(
-            (EntityObservation.canonical.ilike(term)) | (EntityObservation.raw.ilike(term))
-        )
+    qry = _apply_entity_filters(
+        db.query(EntityObservation),
+        labels=[label.strip().upper()] if label and label.strip() else [],
+        ids=None,
+        monitor_id=monitor_id,
+        talkgroup=talkgroup,
+        log_entry_id=log_entry_id,
+        span_store_id=span_store_id,
+        seq_label=seq_label,
+        hide_noise=hide_noise,
+        max_confidence=max_confidence,
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        span_already_joined=False,
+    )
     total = qry.count()
 
     col = getattr(EntityObservation, sort_by or "id", EntityObservation.id)
@@ -147,20 +206,37 @@ async def list_entities(
         qry = qry.order_by(col.desc())
 
     rows = qry.offset(offset).limit(limit).all()
-    items = [
-        EntityObservationItem(
-            id=r.id,
-            span_store_id=r.span_store_id,
-            monitor_id=r.monitor_id,
-            talkgroup=r.talkgroup,
-            log_entry_id=r.log_entry_id,
-            ts=iso_utc(r.ts, assume_utc=True),
-            label=r.label,
-            canonical=r.canonical,
-            raw=r.raw,
+    span_ids = sorted({r.span_store_id for r in rows if r.span_store_id is not None})
+    span_meta: Dict[int, tuple] = {}
+    if span_ids:
+        for sid, slbl, sscore in (
+            db.query(SpanStore.id, SpanStore.seq_label, SpanStore.seq_score)
+            .filter(SpanStore.id.in_(span_ids))
+            .all()
+        ):
+            span_meta[int(sid)] = (slbl, sscore)
+
+    items = []
+    for r in rows:
+        slbl, sscore = span_meta.get(r.span_store_id, (None, None))
+        items.append(
+            EntityObservationItem(
+                id=r.id,
+                span_store_id=r.span_store_id,
+                monitor_id=r.monitor_id,
+                talkgroup=r.talkgroup,
+                log_entry_id=r.log_entry_id,
+                ts=iso_utc(r.ts, assume_utc=True),
+                label=r.label,
+                canonical=r.canonical,
+                raw=r.raw,
+                confidence=r.confidence,
+                start_char=r.start_char,
+                end_char=r.end_char,
+                seq_label=slbl,
+                seq_score=sscore,
+            )
         )
-        for r in rows
-    ]
     return EntityObservationListResponse(items=items, total=total)
 
 
@@ -173,9 +249,13 @@ def _apply_entity_filters(
     talkgroup: Optional[str],
     log_entry_id: Optional[int],
     span_store_id: Optional[int],
+    seq_label: Optional[str] = None,
+    hide_noise: bool = False,
+    max_confidence: Optional[float] = None,
     q: Optional[str],
     date_from: Optional[str],
     date_to: Optional[str],
+    span_already_joined: bool = False,
 ):
     """Apply shared entity observation filters cleanly across browse and export."""
     if ids:
@@ -190,6 +270,15 @@ def _apply_entity_filters(
         qry = qry.filter(EntityObservation.log_entry_id == log_entry_id)
     if span_store_id is not None:
         qry = qry.filter(EntityObservation.span_store_id == span_store_id)
+    if max_confidence is not None:
+        qry = qry.filter(
+            EntityObservation.confidence.isnot(None),
+            EntityObservation.confidence <= float(max_confidence),
+        )
+    if (seq_label and seq_label.strip()) or hide_noise:
+        if not span_already_joined:
+            qry = qry.outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id)
+        qry = _apply_span_seq_filters(qry, seq_label, hide_noise)
     if date_from and date_from.strip():
         qry = qry.filter(EntityObservation.ts >= f"{date_from.strip()} 00:00:00")
     if date_to and date_to.strip():
@@ -237,6 +326,9 @@ def export_entities_csv(
             talkgroup=payload.talkgroup,
             log_entry_id=payload.log_entry_id,
             span_store_id=payload.span_store_id,
+            seq_label=payload.seq_label,
+            hide_noise=payload.hide_noise,
+            max_confidence=payload.max_confidence,
             q=payload.q,
             date_from=payload.date_from,
             date_to=payload.date_to,
@@ -260,6 +352,9 @@ def export_entities_csv(
             talkgroup=payload.talkgroup,
             log_entry_id=payload.log_entry_id,
             span_store_id=payload.span_store_id,
+            seq_label=payload.seq_label,
+            hide_noise=payload.hide_noise,
+            max_confidence=payload.max_confidence,
             q=payload.q,
             date_from=payload.date_from,
             date_to=payload.date_to,
@@ -284,6 +379,9 @@ def export_entities_csv(
             "label",
             "raw",
             "canonical",
+            "confidence",
+            "seq_label",
+            "seq_score",
             "talkgroup",
             "monitor_id",
             "span_store_id",
@@ -291,27 +389,37 @@ def export_entities_csv(
             "transcript",
         ])
         qry = _apply_entity_filters(
-            db.query(EntityObservation, SpanStore.transcript).outerjoin(
-                SpanStore, EntityObservation.span_store_id == SpanStore.id
-            ),
+            db.query(
+                EntityObservation,
+                SpanStore.transcript,
+                SpanStore.seq_label,
+                SpanStore.seq_score,
+            ).outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id),
             labels=labels,
             ids=ids,
             monitor_id=payload.monitor_id,
             talkgroup=payload.talkgroup,
             log_entry_id=payload.log_entry_id,
             span_store_id=payload.span_store_id,
+            seq_label=payload.seq_label,
+            hide_noise=payload.hide_noise,
+            max_confidence=payload.max_confidence,
             q=payload.q,
             date_from=payload.date_from,
             date_to=payload.date_to,
+            span_already_joined=True,
         )
         rows = qry.order_by(EntityObservation.id.desc()).limit(payload.limit).all()
-        for obs, transcript in rows:
+        for obs, transcript, span_seq_label, span_seq_score in rows:
             writer.writerow([
                 obs.id,
                 iso_utc(obs.ts, assume_utc=True) or "",
                 obs.label,
                 obs.raw,
                 obs.canonical,
+                f"{obs.confidence:.4f}" if obs.confidence is not None else "",
+                span_seq_label or "",
+                f"{span_seq_score:.4f}" if span_seq_score is not None else "",
                 obs.talkgroup or "",
                 obs.monitor_id,
                 obs.span_store_id,
@@ -321,13 +429,23 @@ def export_entities_csv(
             row_count += 1
 
     else:
-        writer.writerow(["label", "raw", "count", "talkgroups", "first_seen", "last_seen"])
+        writer.writerow([
+            "label",
+            "raw",
+            "count",
+            "avg_confidence",
+            "talkgroups",
+            "first_seen",
+            "last_seen",
+        ])
         count_expr = func.count(EntityObservation.id)
+        avg_conf_expr = func.avg(EntityObservation.confidence)
         qry = _apply_entity_filters(
             db.query(
                 EntityObservation.label,
                 EntityObservation.raw,
                 count_expr,
+                avg_conf_expr,
                 func.group_concat(EntityObservation.talkgroup, "\x1f"),
                 func.min(EntityObservation.ts),
                 func.max(EntityObservation.ts),
@@ -338,6 +456,9 @@ def export_entities_csv(
             talkgroup=payload.talkgroup,
             log_entry_id=payload.log_entry_id,
             span_store_id=payload.span_store_id,
+            seq_label=payload.seq_label,
+            hide_noise=payload.hide_noise,
+            max_confidence=payload.max_confidence,
             q=payload.q,
             date_from=payload.date_from,
             date_to=payload.date_to,
@@ -348,12 +469,13 @@ def export_entities_csv(
             .limit(payload.limit)
             .all()
         )
-        for lbl, raw, cnt, tg_concat, first_ts, last_ts in rows:
+        for lbl, raw, cnt, avg_conf, tg_concat, first_ts, last_ts in rows:
             distinct_tgs = sorted({t.strip() for t in (tg_concat or "").split("\x1f") if t and t.strip()})
             writer.writerow([
                 lbl,
                 raw,
                 int(cnt),
+                f"{float(avg_conf):.4f}" if avg_conf is not None else "",
                 " | ".join(distinct_tgs),
                 iso_utc(first_ts, assume_utc=True) or "",
                 iso_utc(last_ts, assume_utc=True) or "",
