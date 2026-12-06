@@ -203,15 +203,32 @@ class TacticalEntityItem(BaseModel):
     first_seen: Optional[str] = None
     last_seen: Optional[str] = None
     sample_tx_id: Optional[int] = None
+    avg_confidence: Optional[float] = None
+    radio_ids: List[str] = Field(default_factory=list)
+
+
+class SeqClassBreakdownItem(BaseModel):
+    seq_label: str
+    count: int
+    percentage: float
+    avg_score: Optional[float] = None
 
 
 class TacticalNerSummary(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     all: List[TacticalEntityItem] = Field(default_factory=list)
     units: List[TacticalEntityItem] = Field(default_factory=list)
     call_types: List[TacticalEntityItem] = Field(default_factory=list)
     locations: List[TacticalEntityItem] = Field(default_factory=list)
     status: List[TacticalEntityItem] = Field(default_factory=list)
+    time_mentions: List[TacticalEntityItem] = Field(default_factory=list)
     total_entities_detected: int = 0
+    mean_entity_confidence: Optional[float] = None
+    total_classified_spans: int = 0
+    suppressed_noise_count: int = 0
+    seq_breakdown: List[SeqClassBreakdownItem] = Field(default_factory=list)
+    model_label: str = "ModernBERT Multi-Task"
     insufficient_data: bool = False
 
 

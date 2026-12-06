@@ -138,11 +138,20 @@ export interface RtfTelemetry {
 
 export interface TacticalEntityItem {
   canonical: string
-  label: 'UNIT' | 'EVT_TYPE' | 'LOC' | 'ADDRESS' | 'STATUS' | string
+  label: 'UNIT' | 'EVT_TYPE' | 'LOC' | 'ADDRESS' | 'STATUS' | 'TIME' | string
   freq: number
   first_seen?: string | null
   last_seen?: string | null
   sample_tx_id?: number | null
+  avg_confidence?: number | null
+  radio_ids?: string[]
+}
+
+export interface SeqClassBreakdownItem {
+  seq_label: string
+  count: number
+  percentage: number
+  avg_score?: number | null
 }
 
 export interface TacticalNerSummary {
@@ -151,7 +160,13 @@ export interface TacticalNerSummary {
   call_types: TacticalEntityItem[]
   locations: TacticalEntityItem[]
   status: TacticalEntityItem[]
+  time_mentions?: TacticalEntityItem[]
   total_entities_detected: number
+  mean_entity_confidence?: number | null
+  total_classified_spans?: number
+  suppressed_noise_count?: number
+  seq_breakdown?: SeqClassBreakdownItem[]
+  model_label?: string
   insufficient_data: boolean
 }
 

@@ -342,3 +342,153 @@ def test_talkgroup_tracker_telemetry(db):
     assert "TG_DISPATCH" in vs_yesterday
     assert "TG_NEW_FIRE" in vs_yesterday
     assert "TG_PATROL" not in vs_yesterday
+
+
+def test_ner_tactical_summary_modernbert_classes_confidence_noise_and_rids(db):
+    from app.models.event import Monitor
+
+    day = date(2026, 10, 14)
+    ts = datetime(2026, 10, 14, 14, 30)
+
+    mon = Monitor(name="Test Monitor", talkgroup_ids='["FIRE-DISP"]')
+    db.add(mon)
+    db.flush()
+
+    l1 = LogEntry(
+        filename="l1.mp3",
+        timestamp=ts,
+        log_date="2026-10-14",
+        talkgroup="FIRE-DISP",
+        transcript="Engine 4 respond at 14:30",
+        radio_id="49004",
+        radio_alias="Car 42",
+        system_name="MOSWIN",
+        is_deleted=False,
+    )
+    l2 = LogEntry(
+        filename="l2.mp3",
+        timestamp=ts + timedelta(minutes=1),
+        log_date="2026-10-14",
+        talkgroup="FIRE-DISP",
+        transcript="Engine 4 on scene",
+        radio_id="49004",
+        radio_alias="Car 42",
+        system_name="MOSWIN",
+        is_deleted=False,
+    )
+    l3 = LogEntry(
+        filename="l3.mp3",
+        timestamp=ts + timedelta(minutes=2),
+        log_date="2026-10-14",
+        talkgroup="FIRE-DISP",
+        transcript="garbled static burst",
+        radio_id="99901",
+        system_name="MOSWIN",
+        is_deleted=False,
+    )
+    db.add_all([l1, l2, l3])
+    db.flush()
+
+    s1 = SpanStore(
+        monitor_id=mon.id,
+        talkgroup="FIRE-DISP",
+        log_entry_id=l1.id,
+        transcript=l1.transcript,
+        seq_label="INITIAL_DISPATCH",
+        seq_score=0.96,
+        suppressed_by_noise=False,
+    )
+    s2 = SpanStore(
+        monitor_id=mon.id,
+        talkgroup="FIRE-DISP",
+        log_entry_id=l2.id,
+        transcript=l2.transcript,
+        seq_label="UNIT_TO_DISPATCH",
+        seq_score=0.88,
+        suppressed_by_noise=False,
+    )
+    s3 = SpanStore(
+        monitor_id=mon.id,
+        talkgroup="FIRE-DISP",
+        log_entry_id=l3.id,
+        transcript=l3.transcript,
+        seq_label="NOISE_OR_GARBLED",
+        seq_score=0.91,
+        suppressed_by_noise=True,
+    )
+    db.add_all([s1, s2, s3])
+    db.flush()
+
+    db.add_all([
+        EntityObservation(
+            span_store_id=s1.id,
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            log_entry_id=l1.id,
+            ts=ts,
+            label="UNIT",
+            canonical="Engine 4",
+            raw="Engine 4",
+            confidence=0.94,
+        ),
+        EntityObservation(
+            span_store_id=s1.id,
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            log_entry_id=l1.id,
+            ts=ts,
+            label="TIME",
+            canonical="14:30",
+            raw="14:30",
+            confidence=0.86,
+        ),
+        EntityObservation(
+            span_store_id=s2.id,
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            log_entry_id=l2.id,
+            ts=ts + timedelta(minutes=1),
+            label="UNIT",
+            canonical="Engine 4",
+            raw="Engine 4",
+            confidence=0.90,
+        ),
+        EntityObservation(
+            span_store_id=s3.id,
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            log_entry_id=l3.id,
+            ts=ts + timedelta(minutes=2),
+            label="UNIT",
+            canonical="Garbled Static",
+            raw="garbled",
+            confidence=0.40,
+        ),
+    ])
+    db.commit()
+
+    ner = ie.get_ner_tactical_summary(db, day, day)
+    assert ner["insufficient_data"] is False
+    assert ner["suppressed_noise_count"] == 1
+    assert ner["total_classified_spans"] == 3
+    assert ner["model_label"] and ner["model_label"] != "Incident NER v1"
+
+    canonicals = [it["canonical"] for it in ner["all"]]
+    assert "Garbled Static" not in canonicals
+    assert "Engine 4" in canonicals
+
+    unit_item = ner["units"][0]
+    assert unit_item["canonical"] == "Engine 4"
+    assert unit_item["freq"] == 2
+    assert unit_item["avg_confidence"] == pytest.approx(0.92, abs=0.001)
+    assert unit_item["radio_ids"] == ["Car 42 (49004)"]
+
+    assert len(ner["time_mentions"]) == 1
+    assert ner["time_mentions"][0]["canonical"] == "14:30"
+    assert ner["mean_entity_confidence"] == pytest.approx(0.90, abs=0.001)
+
+    seq_map = {s["seq_label"]: s for s in ner["seq_breakdown"]}
+    assert set(seq_map) == {"INITIAL_DISPATCH", "UNIT_TO_DISPATCH", "NOISE_OR_GARBLED"}
+    assert seq_map["INITIAL_DISPATCH"]["count"] == 1
+    assert seq_map["INITIAL_DISPATCH"]["percentage"] == pytest.approx(33.3, abs=0.2)
+    assert seq_map["INITIAL_DISPATCH"]["avg_score"] == pytest.approx(0.96, abs=0.001)

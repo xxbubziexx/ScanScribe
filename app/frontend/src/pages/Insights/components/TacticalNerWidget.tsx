@@ -1,6 +1,12 @@
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { TacticalNerSummary } from '@/types/insights'
+import {
+  confidenceTone,
+  formatScorePct,
+  getEntityLabelClasses,
+  getSeqLabelMeta,
+} from '@/pages/DataExplorer/utils/classificationStyles'
 import { WidgetInfoTooltip } from './WidgetInfoTooltip'
 
 interface TacticalNerWidgetProps {
@@ -9,7 +15,52 @@ interface TacticalNerWidgetProps {
   dateTo?: string
 }
 
-type TabCategory = 'all' | 'units' | 'call_types' | 'locations' | 'status'
+type TabCategory = 'all' | 'units' | 'call_types' | 'locations' | 'status' | 'time_mentions'
+
+const SEQ_BAR_COLORS: Record<string, string> = {
+  INITIAL_DISPATCH: 'bg-rose-500/80',
+  DISPATCH_TO_UNIT: 'bg-amber-500/80',
+  UNIT_TO_DISPATCH: 'bg-sky-500/80',
+  UNIT_TO_UNIT: 'bg-indigo-500/80',
+  UNIT_ACKNOWLEDGE: 'bg-emerald-500/80',
+  DISPATCH_ACKNOWLEDGE: 'bg-teal-500/80',
+  NOISE_OR_GARBLED: 'bg-slate-600/80',
+}
+
+function getEntityBarColor(label: string): string {
+  switch (label.toUpperCase()) {
+    case 'UNIT':
+      return 'bg-emerald-500/50'
+    case 'EVT_TYPE':
+      return 'bg-amber-500/50'
+    case 'LOC':
+    case 'ADDRESS':
+      return 'bg-sky-500/50'
+    case 'STATUS':
+      return 'bg-purple-500/50'
+    case 'TIME':
+      return 'bg-indigo-500/50'
+    default:
+      return 'bg-slate-500/50'
+  }
+}
+
+function getReadableLabel(label: string): string {
+  switch (label.toUpperCase()) {
+    case 'EVT_TYPE':
+      return 'CALL TYPE'
+    case 'LOC':
+    case 'ADDRESS':
+      return 'LOCATION'
+    default:
+      return label.toUpperCase()
+  }
+}
+
+function extractBareRadioId(display: string): string {
+  const match = display.match(/\(([^)]+)\)\s*$/)
+  return match ? match[1].trim() : display.trim()
+}
 
 function TagIcon({ className = '' }: { className?: string }) {
   return (
@@ -47,7 +98,13 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
   const call_types = data?.call_types ?? []
   const locations = data?.locations ?? []
   const status = data?.status ?? []
+  const time_mentions = data?.time_mentions ?? []
+  const seq_breakdown = data?.seq_breakdown ?? []
   const total_entities_detected = data?.total_entities_detected ?? 0
+  const mean_entity_confidence = data?.mean_entity_confidence ?? null
+  const total_classified_spans = data?.total_classified_spans ?? 0
+  const suppressed_noise_count = data?.suppressed_noise_count ?? 0
+  const model_label = data?.model_label || 'ModernBERT Multi-Task'
   const insufficient_data = data?.insufficient_data ?? false
 
   const currentList = useMemo(() => {
@@ -60,11 +117,13 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
         return locations
       case 'status':
         return status
+      case 'time_mentions':
+        return time_mentions
       case 'all':
       default:
         return all
     }
-  }, [activeTab, all, units, call_types, locations, status])
+  }, [activeTab, all, units, call_types, locations, status, time_mentions])
 
   const filteredItems = useMemo(() => {
     if (!searchQuery.trim()) return currentList
@@ -95,47 +154,19 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
     )
   }
 
-  const getLabelBadge = (label: string) => {
-    switch (label.toUpperCase()) {
-      case 'UNIT':
-        return {
-          text: 'UNIT',
-          styles: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-          barColor: 'bg-sky-500/50',
-        }
-      case 'EVT_TYPE':
-        return {
-          text: 'CALL TYPE',
-          styles: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-          barColor: 'bg-amber-500/50',
-        }
-      case 'LOC':
-      case 'ADDRESS':
-        return {
-          text: 'LOCATION',
-          styles: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-          barColor: 'bg-emerald-500/50',
-        }
-      case 'STATUS':
-        return {
-          text: 'STATUS',
-          styles: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
-          barColor: 'bg-purple-500/50',
-        }
-      default:
-        return {
-          text: label,
-          styles: 'bg-gray-500/15 text-gray-300 border-gray-500/30',
-          barColor: 'bg-gray-500/50',
-        }
-    }
-  }
-
   const handleEntityClick = (canonical: string) => {
     const params = new URLSearchParams()
     if (dateFrom) params.set('date_from', dateFrom)
     if (dateTo) params.set('date_to', dateTo)
     params.set('keyword', canonical)
+    navigate(`/search?${params.toString()}`)
+  }
+
+  const handleRadioIdClick = (display: string) => {
+    const params = new URLSearchParams()
+    if (dateFrom) params.set('date_from', dateFrom)
+    if (dateTo) params.set('date_to', dateTo)
+    params.set('radio_id', extractBareRadioId(display))
     navigate(`/search?${params.toString()}`)
   }
 
@@ -146,27 +177,100 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
         <div className="flex items-center gap-2">
           <TagIcon className="h-4 w-4 text-sky-400" />
           <h3 className="text-sm font-semibold tracking-wide text-gray-200">
-            NER Entity & Tactical Semantics
+            NER Entity &amp; Tactical Semantics
           </h3>
           <WidgetInfoTooltip
-            title="NER Entity & Tactical Semantics"
-            description="Extracts tactical entities and operational terminology from radio transcripts using fine-tuned Named Entity Recognition models."
+            title="ModernBERT NER & Tactical Semantics"
+            description="Multi-Task ModernBERT jointly classifies each transmission into 7 tactical structure classes and extracts 6 named entity categories with calibrated confidence scores."
             bullets={[
-              'Units: Responding apparatus, officer callsigns, and squad identifiers.',
-              'Call Types & Locations: Incident classifications, highways, and street addresses.',
-              'Status: Operational status markers (10-4, on-scene, in-service, en-route).',
+              'Noise Gating: NOISE_OR_GARBLED and suppressed spans are excluded from entity rankings.',
+              'Entity Confidence: Average calibrated model confidence is tracked per entity and period.',
+              'Hardware Radio IDs: Extracted entities are cross-linked with SDR/ProScan RIDs for one-click tracing.',
             ]}
           />
         </div>
 
-        <span className="font-mono text-xs text-gray-400">
-          <span className="font-bold text-white">{total_entities_detected}</span> total observations
-        </span>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-gray-400">
+          {mean_entity_confidence != null ? (
+            <span
+              className={`rounded-sm border border-white/10 bg-black/30 px-1.5 py-0.5 text-[11px] font-semibold ${confidenceTone(mean_entity_confidence)}`}
+              title="Mean NER confidence across non-noise observations"
+            >
+              {formatScorePct(mean_entity_confidence)} avg conf
+            </span>
+          ) : null}
+          {suppressed_noise_count > 0 ? (
+            <span
+              className="rounded-sm border border-slate-600/40 bg-slate-800/60 px-1.5 py-0.5 text-[11px] text-slate-400"
+              title="NOISE_OR_GARBLED or suppressed transmissions excluded from entities"
+            >
+              {suppressed_noise_count} noise filtered
+            </span>
+          ) : null}
+          <span>
+            <span className="font-bold text-white">{total_entities_detected}</span> observations
+          </span>
+        </div>
       </div>
+
+      {/* ModernBERT Sequence Classification Distribution */}
+      {seq_breakdown.length > 0 ? (
+        <div className="mt-3 rounded-lg border border-white/5 bg-black/25 px-3 py-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold uppercase tracking-wider text-slate-300">
+                ModernBERT Sequence Classes
+              </span>
+              <span className="font-mono text-gray-400">{total_classified_spans} classified</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/data/classifications')}
+              className="font-mono text-[11px] text-sky-400 hover:text-sky-300 cursor-pointer"
+            >
+              Open Workbench →
+            </button>
+          </div>
+
+          <div className="mb-2 flex h-2 w-full overflow-hidden rounded-full bg-white/5">
+            {seq_breakdown.map((cls) => (
+              <div
+                key={cls.seq_label}
+                style={{ width: `${Math.max(2, cls.percentage)}%` }}
+                className={SEQ_BAR_COLORS[cls.seq_label] ?? 'bg-slate-500/80'}
+                title={`${cls.seq_label}: ${cls.count} (${cls.percentage.toFixed(1)}%)`}
+              />
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {seq_breakdown.map((cls) => {
+              const meta = getSeqLabelMeta(cls.seq_label)
+              return (
+                <button
+                  key={cls.seq_label}
+                  type="button"
+                  onClick={() => navigate(`/data/classifications?seq_label=${encodeURIComponent(cls.seq_label)}`)}
+                  title={`${cls.seq_label}: ${cls.count} transmissions (${cls.percentage.toFixed(1)}%)${
+                    cls.avg_score != null ? ` · avg score ${formatScorePct(cls.avg_score)}` : ''
+                  }`}
+                  className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium transition hover:brightness-125 cursor-pointer ${
+                    meta?.badgeClass ?? 'border-white/15 bg-white/5 text-slate-300'
+                  }`}
+                >
+                  <span>{meta?.shortLabel ?? cls.seq_label}</span>
+                  <span className="font-semibold text-white/90">{cls.count}</span>
+                  <span className="opacity-75">({cls.percentage.toFixed(0)}%)</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* Tabs & Search Controls */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-lg border border-white/5 bg-black/30 p-1 text-xs">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/5 bg-black/30 p-1 text-xs">
           {(
             [
               { id: 'all', label: 'All', count: all.length },
@@ -174,6 +278,7 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
               { id: 'call_types', label: 'Call Types', count: call_types.length },
               { id: 'locations', label: 'Locations', count: locations.length },
               { id: 'status', label: 'Status', count: status.length },
+              { id: 'time_mentions', label: 'Time', count: time_mentions.length },
             ] as const
           ).map((tab) => {
             const isActive = activeTab === tab.id
@@ -182,7 +287,7 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-white/10 text-white shadow-xs'
                     : 'text-gray-400 hover:text-gray-200'
@@ -222,8 +327,11 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
           </div>
         ) : (
           filteredItems.map((item, idx) => {
-            const badge = getLabelBadge(item.label)
+            const badgeClasses = getEntityLabelClasses(item.label)
+            const readableLabel = getReadableLabel(item.label)
+            const barColor = getEntityBarColor(item.label)
             const widthPct = Math.max(6, (item.freq / maxFreq) * 100)
+            const radioIds = item.radio_ids ?? []
 
             return (
               <div
@@ -232,25 +340,47 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
                 className="group flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2 transition-all hover:border-sky-500/30 hover:bg-white/[0.04]"
                 title={`Filter transcriptions mentioning ${item.canonical}`}
               >
-                {/* Left: Badge + Name */}
-                <div className="flex min-w-0 items-center gap-2.5">
+                {/* Left: Badge + Name + Correlated Hardware Radio IDs */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase ${badge.styles}`}
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase ${badgeClasses}`}
                   >
-                    {badge.text}
+                    {readableLabel}
                   </span>
                   <span className="truncate text-xs font-medium text-gray-200 group-hover:text-white">
                     {item.canonical}
                   </span>
+                  {radioIds.map((rid) => (
+                    <button
+                      key={rid}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleRadioIdClick(rid)
+                      }}
+                      title={`Search transmissions for Radio ID ${rid}`}
+                      className="shrink-0 rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 font-mono text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                    >
+                      RID {rid}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Right: Frequency & Jump Icon */}
-                <div className="flex shrink-0 items-center gap-3">
+                {/* Right: Confidence + Frequency & Jump Icon */}
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {item.avg_confidence != null ? (
+                    <span
+                      className={`font-mono text-[11px] font-semibold ${confidenceTone(item.avg_confidence)}`}
+                      title="Average NER extraction confidence"
+                    >
+                      {formatScorePct(item.avg_confidence)}
+                    </span>
+                  ) : null}
                   <div className="flex w-24 items-center gap-2">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/5">
                       <div
                         style={{ width: `${widthPct}%` }}
-                        className={`h-full rounded-full transition-all ${badge.barColor}`}
+                        className={`h-full rounded-full transition-all ${barColor}`}
                       />
                     </div>
                     <span className="font-mono text-xs font-semibold text-gray-300">
@@ -269,9 +399,9 @@ export function TacticalNerWidget({ data, dateFrom, dateTo }: TacticalNerWidgetP
       </div>
 
       {/* Footer hint */}
-      <div className="mt-2 flex items-center justify-between border-t border-white/5 pt-2 text-[11px] text-gray-500">
-        <span>Click any entity row to search and review related radio transmissions</span>
-        <span className="font-mono text-[10px] text-gray-400">Incident NER v1</span>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2 text-[11px] text-gray-500">
+        <span>Click an entity to search transcripts or a class pill to inspect classifications</span>
+        <span className="font-mono text-[10px] text-gray-400">{model_label}</span>
       </div>
     </div>
   )

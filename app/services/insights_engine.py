@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models.event import EntityObservation, Event, EventTranscriptLink, SpanStore
 from ..models.log_entry import LogEntry
+from .ner_service import get_model_metadata, is_loaded as is_ner_loaded
 
 logger = logging.getLogger(__name__)
 
@@ -1344,7 +1345,21 @@ def get_rtf_telemetry(db: Session, start_date: date, end_date: date) -> Dict[str
     }
 
 
-_TACTICAL_NER_LABELS = ("UNIT", "EVT_TYPE", "LOC", "ADDRESS", "STATUS")
+_TACTICAL_NER_LABELS = ("UNIT", "EVT_TYPE", "LOC", "ADDRESS", "STATUS", "TIME")
+
+
+def _resolve_ner_model_label() -> str:
+    """Resolve active NER model family label for Insights UI telemetry."""
+    ner_meta = get_model_metadata() if is_ner_loaded() else {}
+    model_type = str(ner_meta.get("model_type") or "").strip()
+    is_multitask = bool(ner_meta.get("is_multitask", False))
+    pipe_cfg = getattr(get_settings().config, "events_pipeline", None)
+    model_path = str(getattr(pipe_cfg, "ner_model_path", "") or "").lower()
+    if is_multitask or "modernbert" in model_type.lower() or "modernbert" in model_path:
+        return "ModernBERT Multi-Task"
+    if model_type:
+        return f"{model_type} NER"
+    return "ModernBERT Multi-Task"
 
 
 def _is_valid_ner_entity(canonical: str, label: str) -> bool:
@@ -1368,40 +1383,67 @@ def get_ner_tactical_summary(
     end_date: date,
     limit: int = 50
 ) -> Dict[str, Any]:
-    """Aggregate top detected entities across categories from EntityObservation."""
+    """Aggregate ModernBERT sequence classes, noise-gated NER entities, confidences, and correlated Radio IDs."""
     start = datetime.combine(start_date, datetime.min.time())
     end = datetime.combine(end_date, datetime.max.time())
+    model_label = _resolve_ner_model_label()
 
     all_candidates: List[Dict[str, Any]] = []
     total_detected = 0
+    mean_entity_confidence: Optional[float] = None
+    total_classified_spans = 0
+    suppressed_noise_count = 0
+    seq_breakdown: List[Dict[str, Any]] = []
 
     if events_db:
+        not_noise_span = or_(
+            SpanStore.id.is_(None),
+            and_(
+                or_(SpanStore.seq_label.is_(None), SpanStore.seq_label != "NOISE_OR_GARBLED"),
+                SpanStore.suppressed_by_noise.is_not(True),
+            ),
+        )
         try:
-            total_detected = int(
-                events_db.query(func.count(EntityObservation.id)).filter(
+            agg_totals = (
+                events_db.query(
+                    func.count(EntityObservation.id).label("cnt"),
+                    func.avg(EntityObservation.confidence).label("avg_conf"),
+                )
+                .outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id)
+                .filter(
                     EntityObservation.ts >= start,
                     EntityObservation.ts <= end,
                     EntityObservation.label.in_(_TACTICAL_NER_LABELS),
-                ).scalar() or 0
+                    not_noise_span,
+                )
+                .first()
             )
+            total_detected = int(agg_totals.cnt or 0) if agg_totals else 0
+            if agg_totals and agg_totals.avg_conf is not None:
+                mean_entity_confidence = round(float(agg_totals.avg_conf), 4)
 
-            rows = events_db.query(
-                EntityObservation.canonical,
-                EntityObservation.label,
-                func.count(EntityObservation.id).label("freq"),
-                func.min(EntityObservation.ts).label("first_seen"),
-                func.max(EntityObservation.ts).label("last_seen"),
-                func.max(EntityObservation.log_entry_id).label("sample_tx_id"),
-            ).filter(
-                EntityObservation.ts >= start,
-                EntityObservation.ts <= end,
-                EntityObservation.label.in_(_TACTICAL_NER_LABELS),
-            ).group_by(
-                EntityObservation.canonical,
-                EntityObservation.label
-            ).order_by(
-                func.count(EntityObservation.id).desc()
-            ).limit(max(limit * 5, 250)).all()
+            rows = (
+                events_db.query(
+                    EntityObservation.canonical,
+                    EntityObservation.label,
+                    func.count(EntityObservation.id).label("freq"),
+                    func.min(EntityObservation.ts).label("first_seen"),
+                    func.max(EntityObservation.ts).label("last_seen"),
+                    func.max(EntityObservation.log_entry_id).label("sample_tx_id"),
+                    func.avg(EntityObservation.confidence).label("avg_conf"),
+                )
+                .outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id)
+                .filter(
+                    EntityObservation.ts >= start,
+                    EntityObservation.ts <= end,
+                    EntityObservation.label.in_(_TACTICAL_NER_LABELS),
+                    not_noise_span,
+                )
+                .group_by(EntityObservation.canonical, EntityObservation.label)
+                .order_by(func.count(EntityObservation.id).desc())
+                .limit(max(limit * 5, 250))
+                .all()
+            )
 
             for r in rows:
                 if not r.canonical or not str(r.canonical).strip():
@@ -1417,15 +1459,115 @@ def get_ner_tactical_summary(
                     "first_seen": r.first_seen.isoformat() if r.first_seen else None,
                     "last_seen": r.last_seen.isoformat() if r.last_seen else None,
                     "sample_tx_id": int(r.sample_tx_id) if r.sample_tx_id else None,
+                    "avg_confidence": round(float(r.avg_conf), 4) if r.avg_conf is not None else None,
+                    "radio_ids": [],
                 })
-        except Exception as exc:
-            logger.warning("Failed querying entity observations: %s", exc, exc_info=True)
 
-    if all_candidates:
+            if all_candidates:
+                candidate_canonicals = sorted({it["canonical"] for it in all_candidates})
+                rids_by_entity: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+                for i in range(0, len(candidate_canonicals), 250):
+                    chunk = candidate_canonicals[i : i + 250]
+                    rid_rows = (
+                        events_db.query(
+                            EntityObservation.canonical,
+                            EntityObservation.label,
+                            LogEntry.radio_id,
+                            func.max(LogEntry.radio_alias).label("alias"),
+                            func.count(EntityObservation.id).label("cnt"),
+                        )
+                        .join(LogEntry, EntityObservation.log_entry_id == LogEntry.id)
+                        .outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id)
+                        .filter(
+                            EntityObservation.ts >= start,
+                            EntityObservation.ts <= end,
+                            EntityObservation.label.in_(_TACTICAL_NER_LABELS),
+                            EntityObservation.canonical.in_(chunk),
+                            LogEntry.radio_id.isnot(None),
+                            LogEntry.radio_id != "",
+                            _not_deleted(),
+                            not_noise_span,
+                        )
+                        .group_by(EntityObservation.canonical, EntityObservation.label, LogEntry.radio_id)
+                        .order_by(func.count(EntityObservation.id).desc())
+                        .all()
+                    )
+                    for canon_v, lbl_v, rid_v, alias_v, _cnt in rid_rows:
+                        key = (str(canon_v).strip(), str(lbl_v).upper())
+                        bucket = rids_by_entity[key]
+                        if len(bucket) >= 2:
+                            continue
+                        rid_text = str(rid_v).strip()
+                        alias_text = str(alias_v).strip() if alias_v else ""
+                        display = f"{alias_text} ({rid_text})" if alias_text else rid_text
+                        if display not in bucket:
+                            bucket.append(display)
+                for item in all_candidates:
+                    item["radio_ids"] = rids_by_entity.get((item["canonical"], item["label"]), [])
+
+            # ModernBERT sequence classification distribution & suppressed-noise telemetry
+            span_window_filter = or_(
+                and_(
+                    SpanStore.log_entry_id.isnot(None),
+                    _not_deleted(),
+                    LogEntry.timestamp >= start,
+                    LogEntry.timestamp <= end,
+                ),
+                and_(
+                    SpanStore.log_entry_id.is_(None),
+                    SpanStore.created_at >= start,
+                    SpanStore.created_at <= end,
+                ),
+            )
+            seq_rows = (
+                events_db.query(
+                    SpanStore.seq_label,
+                    func.count(SpanStore.id).label("cnt"),
+                    func.avg(SpanStore.seq_score).label("avg_score"),
+                )
+                .outerjoin(LogEntry, SpanStore.log_entry_id == LogEntry.id)
+                .filter(
+                    span_window_filter,
+                    SpanStore.seq_label.isnot(None),
+                    SpanStore.seq_label != "",
+                )
+                .group_by(SpanStore.seq_label)
+                .order_by(func.count(SpanStore.id).desc())
+                .all()
+            )
+            total_classified_spans = sum(int(sr.cnt or 0) for sr in seq_rows)
+            for sr in seq_rows:
+                cnt_val = int(sr.cnt or 0)
+                pct = round((cnt_val / total_classified_spans) * 100.0, 1) if total_classified_spans > 0 else 0.0
+                seq_breakdown.append({
+                    "seq_label": str(sr.seq_label).strip(),
+                    "count": cnt_val,
+                    "percentage": pct,
+                    "avg_score": round(float(sr.avg_score), 4) if sr.avg_score is not None else None,
+                })
+
+            suppressed_noise_count = int(
+                events_db.query(func.count(SpanStore.id))
+                .outerjoin(LogEntry, SpanStore.log_entry_id == LogEntry.id)
+                .filter(
+                    span_window_filter,
+                    or_(
+                        SpanStore.seq_label == "NOISE_OR_GARBLED",
+                        SpanStore.suppressed_by_noise.is_(True),
+                    ),
+                )
+                .scalar()
+                or 0
+            )
+        except SQLAlchemyError as exc:
+            logger.warning("Failed querying entity observations / ModernBERT spans: %s", exc, exc_info=True)
+
+    if all_candidates or total_classified_spans > 0:
         units = [it for it in all_candidates if it["label"] == "UNIT"][:limit]
         call_types = [it for it in all_candidates if it["label"] == "EVT_TYPE"][:limit]
         locations = [it for it in all_candidates if it["label"] in ("LOC", "ADDRESS")][:limit]
         status = [it for it in all_candidates if it["label"] == "STATUS"][:limit]
+        time_mentions = [it for it in all_candidates if it["label"] == "TIME"][:limit]
         top_all = all_candidates[:limit]
         return {
             "all": top_all,
@@ -1433,7 +1575,13 @@ def get_ner_tactical_summary(
             "call_types": call_types,
             "locations": locations,
             "status": status,
-            "total_entities_detected": max(total_detected, sum(it["freq"] for it in top_all)),
+            "time_mentions": time_mentions,
+            "total_entities_detected": max(total_detected, sum(it["freq"] for it in top_all)) if top_all else 0,
+            "mean_entity_confidence": mean_entity_confidence,
+            "total_classified_spans": total_classified_spans,
+            "suppressed_noise_count": suppressed_noise_count,
+            "seq_breakdown": seq_breakdown,
+            "model_label": model_label,
             "insufficient_data": False,
         }
 
@@ -1443,7 +1591,13 @@ def get_ner_tactical_summary(
         "call_types": [],
         "locations": [],
         "status": [],
+        "time_mentions": [],
         "total_entities_detected": 0,
+        "mean_entity_confidence": None,
+        "total_classified_spans": 0,
+        "suppressed_noise_count": 0,
+        "seq_breakdown": [],
+        "model_label": model_label,
         "insufficient_data": True,
     }
 

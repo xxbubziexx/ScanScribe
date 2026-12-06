@@ -155,3 +155,16 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - Frontend Vitest (`7` files including tooltip tests in `MetadataSettings.test.tsx`): **7 test files passed (34 tests passed)**.
   - `.venv\Scripts\python.exe -m pytest tests/test_agent_tools.py tests/test_chat.py tests/test_chat_agent_stream.py tests/test_metadata_engine.py -v`: **46 passed**.
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **232 passed** (`27.90s`).
+
+### 2026-12-06 (Insights NER Entity & Tactical Semantics Upgrade) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Backend Aggregation & Schemas ([`schemas/insights.py`](file:///a:/Scanscribe_Projects/scanscribe/app/schemas/insights.py), [`insights_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/insights_engine.py)):** Extended `TacticalEntityItem` (`avg_confidence`, `radio_ids`), added `SeqClassBreakdownItem`, and upgraded `get_ner_tactical_summary` to aggregate 7-class ModernBERT sequence breakdowns (`seq_breakdown`), noise gating (`NOISE_OR_GARBLED` / `suppressed_by_noise` excluded from entity rankings and counted in `suppressed_noise_count`), calibrated `mean_entity_confidence`, `TIME` entities (`time_mentions`), top correlated hardware Radio IDs (`radio_ids`), and dynamic active model naming (`_resolve_ner_model_label()`).
+  - **Frontend Widget ([`types/insights.ts`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/types/insights.ts), [`TacticalNerWidget.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/pages/Insights/components/TacticalNerWidget.tsx)):** Upgraded the Insights **NER Entity & Tactical Semantics** widget with a ModernBERT Sequence Classes stacked bar & clickable pills (linking directly to `/data/classifications?seq_label=...`), `Time` tab, mean/per-entity confidence percentages, suppressed-noise badge, clickable correlated hardware `RID` pills (`/search?radio_id=...`), and dynamic `model_label` footer; rebuilt `app/frontend/dist/`.
+  - **Tests:** Added [`test_ner_tactical_summary_modernbert_classes_confidence_noise_and_rids`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_insights_engine.py) and [`TacticalNerWidget.test.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/test/TacticalNerWidget.test.tsx).
+- **Live Ubuntu Ingestion Impact:**
+  - Zero schema changes beyond existing `c3e8f1a29b41` and `d4f9a2b81c03` migrations. Legacy entity rows without parent `SpanStore` rows continue to render cleanly via outer joins.
+- **Verification Performed:**
+  - `.venv\Scripts\python.exe -m pytest tests/test_insights_engine.py -v`: **16 passed**.
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **233 passed** (`28.51s`).
+  - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 1.65s`).
+  - Vitest (`8` files including `TacticalNerWidget.test.tsx`): **8 test files passed (35 tests passed)**.
