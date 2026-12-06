@@ -257,7 +257,7 @@ export function EventsIncidentsPage() {
   return (
     <div className="ss-events-page">
       <div className="ss-events-topbar">
-        <h1 className="ss-events-title">Incidents &amp; broadcasts</h1>
+        <h1 className="ss-events-title">Incident Tracker</h1>
         <div className="ss-events-live">
           <span className="ss-events-rate">{listQuery.isFetching ? 'Refreshing…' : 'Live'}</span>
           <span className="ss-events-pill-tiny">{openInView} open in view</span>
@@ -304,8 +304,9 @@ export function EventsIncidentsPage() {
         </div>
       </div>
       <p className="ss-events-sub">
-        Monitored radio / scanner pipeline: monitors (departments), span-linked transcripts, and
-        event headers from the events service — not application error logs.
+        Automatically groups monitored radio transmissions into live incident threads — tracking
+        call types, geocoded locations, responding units, and linked audio clips as dispatches
+        unfold.
       </p>
 
       <OpenRouterRateLimitBanner />

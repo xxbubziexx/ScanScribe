@@ -19,7 +19,7 @@ const NAV_ITEMS: readonly NavItemDef[] = [
   { to: '/insights', label: 'Insights', icon: '📊' },
   { to: '/search', label: 'Search', icon: '🔍' },
   { to: '/intel', label: 'Intel', icon: '💬' },
-  { to: '/events', label: 'Events', icon: '🚨' },
+  { to: '/events', label: 'Incident Tracker', icon: '🚨' },
 
   { to: '/data', label: 'Database', icon: '💾', adminOnly: true },
   { to: '/users', label: 'Users', icon: '👥', adminOnly: true },

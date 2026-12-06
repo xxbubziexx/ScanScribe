@@ -15,7 +15,7 @@ function titleForPath(pathname: string): string {
     '/data/events': 'Events Table',
     '/data/dataset': 'Fine-Tuning Dataset',
 
-    '/events': 'Events',
+    '/events': 'Incident Tracker',
     '/events/monitors': 'Monitor config',
     '/events/debug': 'Pipeline debug',
     '/events/span-store': 'Entity Classification',

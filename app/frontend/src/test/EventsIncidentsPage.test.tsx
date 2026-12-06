@@ -159,6 +159,11 @@ describe('EventsIncidentsPage mobile thread navigation', () => {
 
     renderPage(['/events'])
 
+    expect(screen.getByRole('heading', { name: 'Incident Tracker' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Automatically groups monitored radio transmissions into live incident threads/i),
+    ).toBeInTheDocument()
+
     // On desktop, the first event (EVT-001) should automatically be populated in the detail pane
     await waitFor(() => {
       expect(screen.getByRole('region', { name: /event detail/i })).toHaveTextContent('EVT-001')
