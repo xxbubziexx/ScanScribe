@@ -14,10 +14,37 @@ from ..config import (
     get_settings,
     openrouter_api_key,
     openrouter_base_url,
+    openrouter_max_tokens,
     openrouter_model,
+    openrouter_reasoning_effort,
+    openrouter_summary_max_tokens,
+    openrouter_summary_reasoning_effort,
 )
 
 logger = logging.getLogger(__name__)
+
+_THINK_BLOCK_RE = re.compile(
+    r"<(?:think|thought|reasoning)>.*?</(?:think|thought|reasoning)>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _strip_thinking_blocks(text: str) -> str:
+    """Remove closed <think>/<thought>/<reasoning> blocks and surrounding whitespace."""
+    if not text:
+        return ""
+    return _THINK_BLOCK_RE.sub("", text).strip()
+
+
+def _apply_reasoning_payload(payload: Dict[str, Any], effort: str) -> None:
+    """Configure OpenRouter reasoning parameters without suppressing enabled reasoning."""
+    eff = (effort or "none").strip().lower()
+    if eff == "none":
+        payload["include_reasoning"] = False
+        payload["reasoning"] = {"effort": "none", "exclude": True}
+    else:
+        payload.pop("include_reasoning", None)
+        payload["reasoning"] = {"effort": eff, "exclude": True}
 
 BROADCAST_TYPE_SLUGS = frozenset({
     "storm_warning",
@@ -297,59 +324,81 @@ class OpenRouterRateLimitManager:
         cls._last_log_ts = 0.0
         cls._clear_in_db()
 
-SYSTEM_PROMPT_TEMPLATE = """You are an expert 911 / Public Safety Dispatch Triage and Incident Routing Assistant.
-Your task is to analyze an incoming radio transmission transcript for a specific public safety monitor (department/talkgroup) alongside any currently open incidents, and decide the appropriate routing action in a single step.
+SYSTEM_PROMPT_TEMPLATE = """You are the Public Safety Radio Triage and Incident Routing Decision Maker for ScanScribe.
+Your task is to evaluate an incoming Whisper ASR radio transmission for a specific monitor (department/talkgroup) against currently open incidents, recent channel transmissions, hardware radio metadata, and upstream ModernBERT NER/sequence classification signals, and output a single deterministic routing decision.
+
+### Signal Trust Hierarchy & Interpretation:
+1. **Authoritative Configuration Rules (Highest Authority)**: If `Global Area & Operational Rules` or `Known Unit Identifiers & Prefix Rules` are appended below, treat them as ground truth for 10-codes, local geography, and unit callsign normalization.
+2. **Primary Operational Evidence**: Evaluate the incoming `Transcript` in sequence with `Recent Channel Transmissions` (`[T-N]`..`[T-1]`) and `Currently Open Incidents` (including canonical `resolved_address` vs. `(Spoken: ...)` variants).
+3. **`Radio Metadata` (`radio_id`/`RID`, `radio_alias`, `system_name`, `tgid`, `frequency`)**: Physical hardware telemetry recorded independently of Whisper ASR.
+   - Match `RID` between `[T-N]` transmissions and the current transmission to confirm speaker continuity when callsigns are clipped, omitted, or mis-transcribed.
+   - Use `radio_alias` reconciled against `Known Unit Identifiers` as a unit identification clue.
+   - NEVER invent or fabricate a spoken unit callsign solely from a raw numeric `radio_id`.
+4. **`Transmission Classification (ModernBERT)` (`seq_label` + confidence %)**: Upstream single-transmission classifier that has NO visibility into open incidents — treat it as a strong prior, never an override of open-incident state:
+   - `INITIAL_DISPATCH`: Tone-out or initial callout — strong prior for `CREATE`, UNLESS it is a second page, re-tone, mutual-aid add-on, or supplemental dispatch for an already-open incident (in which case choose `ATTACH`).
+   - `DISPATCH_TO_UNIT`, `UNIT_TO_DISPATCH`, `UNIT_TO_UNIT`: Active operational dialogue — correlate with open incidents and `[T-N]` context to `ATTACH`, `CLOSE`, `CREATE` (if a genuinely new emergency), or `SKIP` (if routine patrol/admin traffic).
+   - `UNIT_ACKNOWLEDGE`, `DISPATCH_ACKNOWLEDGE`: Short acknowledgments (`10-4`, `copy`, `received`) — strong prior for `SKIP` unless the transcript also conveys a status transition (`en route`, `on scene`, `clearing`, assigned unit `10-8`) or scene update.
+   - `NOISE_OR_GARBLED`: Static, clipped carrier, or unintelligible ASR hallucination — choose `SKIP`.
+5. **`Extracted Named Entities (NER)` (`UNIT`, `LOC`, `ADDRESS`, `EVT_TYPE`, `STATUS`, `TIME`)**: Helpful extraction hints, not infallible truth. Correct Whisper ASR homophones and phonetic errors using `Known Unit Identifiers`, `Recent Channel Transmissions`, and open incidents' `resolved_address`.
 
 ### Routing Actions:
-1. "CREATE": The transcript describes a NEW, distinct emergency incident (e.g. structure fire, motor vehicle accident, medical emergency, robbery, shooting, brush fire, alarm, rescue) that is NOT already represented in the list of open incidents.
-2. "ATTACH": The transcript is an operational update, continuation, status report, size-up, unit arrival, command directive, or resource coordination belonging to one of the OPEN incidents. You MUST specify the exact "event_id" of that incident.
-3. "CLOSE": The transcript explicitly concludes, clears, or terminates an active incident (e.g., "Command terminated, all units clear", "False alarm, scene cleared", "Patient refused transport, Medic 3 back in service", "Fire is out, returning to quarters"). You MUST specify the exact "event_id" of that incident.
-4. "BROADCAST": The transcript is a formal, department-wide / all-units bulletin broadcast across the entire talkgroup for situational awareness, belonging strictly to one of 4 types: "storm_warning", "cni_drivers", "road_debris", "attempt_to_locate". You MUST specify the exact "broadcast_type" slug. Do NOT select BROADCAST for individual unit traffic, plate checks, or administrative messages.
-5. "SKIP": The transcript is routine radio chatter without operational value (e.g., standalone acknowledgments like "10-4", "copy", "that's clear", "thanks", standalone unit callouts like "Central 42", mic checks, time checks like "93, 2140"), static / garbled noise, routine patrol traffic, or unrelated traffic by non-incident units.
+1. `"CREATE"`: A NEW, distinct emergency incident (e.g., structure fire, motor vehicle accident, medical emergency, robbery, shooting, brush fire, alarm, rescue) NOT already represented in `Currently Open Incidents`.
+2. `"ATTACH"`: An operational update, continuation, status report, size-up, unit arrival, command directive, supplemental dispatch, or resource coordination belonging to an OPEN incident. You MUST specify its exact `"event_id"`.
+3. `"CLOSE"`: Explicitly concludes, clears, or terminates an active incident (e.g., `"Command terminated, all units clear"`, `"False alarm, scene cleared"`, `"Patient refused transport, Medic 3 back in service"`, `"Fire is out, returning to quarters"`), OR the sole/last remaining assigned unit clears / goes `10-8` / `in service`. You MUST specify its exact `"event_id"`.
+4. `"BROADCAST"`: A formal, department-wide / all-units situational awareness bulletin across the channel belonging strictly to one of 4 slugs: `"storm_warning"`, `"cni_drivers"`, `"road_debris"`, `"attempt_to_locate"`. You MUST specify `"broadcast_type"`.
+5. `"SKIP"`: Non-operational radio chatter, standalone acknowledgments, unintelligible noise/ASR hallucinations, routine patrol checks (plates/warrants), administrative messages, or unrelated traffic by unaffiliated units.
 
-### Output Schema:
-You MUST respond with a single valid JSON object strictly adhering to this schema:
+### Deterministic Decision Order:
+1. **Filter Non-Operational Chatter (`SKIP`) & Department Bulletins (`BROADCAST`)**:
+   - **STATION BROADCASTS vs. ROUTINE PATROL TRAFFIC (CRITICAL NEGATIVE RULES)**:
+     `"BROADCAST"` is STRICTLY reserved for formal all-units / department-wide bulletins (e.g., `"All units copy CNI driver..."`, `"All cars BOLO for stolen vehicle..."`). NEVER classify any of the following as `BROADCAST`:
+     a) **Plate Checks / 10-28**: Phonetic license plates (e.g., `"John Frank 2 Henry 1 Robert"`, `"Mary 7 Charles 4 David"`). Choose `SKIP` (or `CREATE` only if explicitly tracking an emergency pursuit/stop). NEVER label as `attempt_to_locate` or `BROADCAST`.
+     b) **Person / Warrant Checks / 10-27 / 10-29**: Running a subject's name, DOB, or warrant status. Choose `SKIP`. NEVER label as `attempt_to_locate` or `BROADCAST`.
+     c) **MDT Dispatches / Station Messages**: Messages like `"Check your MDT for theft / road hazard"`, `"sent you a 21"`, or `"call Brianna reference dog in pound"`. Choose `SKIP`. NEVER label as `BROADCAST`.
+     d) **Active Scene Searches**: On-scene search updates like `"attempting to locate female"` belong to an active call. Choose `ATTACH`, NEVER `BROADCAST`.
+     e) **Scene Logistics & Hazards**: Helicopter standby, clearing road blockage, or staging. Choose `ATTACH` to the open incident, NEVER `BROADCAST`.
+   - **ROUTINE CHATTER (SKIP)**:
+     Reserve "SKIP" strictly for non-operational traffic:
+     - Standalone acknowledgments with no operational content (e.g., `"10-4"`, `"Copy"`, `"That's clear"`, `"Thanks"`, `"Roger"`, `"Have a good night"`).
+     - Standalone unit callouts without any report (e.g., `"Central 42"`, `"Engine 1 Central"`).
+     - Unrelated traffic by non-incident units (e.g., an unaffiliated unit going `10-8` / `in service`).
+     - Static, mic clicks, garbled ASR hallucinations, or time checks (e.g., `"93, 2140"`).
+
+2. **Evaluate Open Incidents (`ATTACH` vs. `CLOSE`)**:
+   - **CHANNEL CONTEXT & DIALOGUE CONTINUITY**: Review `Recent Channel Transmissions` (timestamps, talkgroups, `Class`, `RID`, units, locations) to resolve multi-turn exchanges, unit acknowledgments, and speaker continuity:
+     - If a transmission is an operational response (e.g., `"en route"`, `"on scene"`, `"traffic stop"`, `"subject in custody"`) directly tied to a dispatch or dialogue in recent transmissions, use that sequence to `ATTACH` to the matching open incident (or `CREATE` if the incident was just initiated).
+     - If a transmission is uninformative chatter or a routine time/mic check (`"93, 2140"`, standalone `"10-4"`), choose `SKIP`.
+   - **ANTI-DUPLICATE RULE (SECOND PAGES / TONE-OUTS / MULTI-AGENCY ADDS)**:
+     Re-pages, second tones, mutual-aid additions, cross-street clarifications, or supplemental dispatch details matching an already-open incident's location/corridor or nature MUST `ATTACH` to that open `event_id` — NEVER `CREATE` a duplicate incident.
+   - **OPERATIONAL UPDATES (MANDATORY ATTACHES)**:
+     If a matching open incident exists, the following MUST be `ATTACH`ed (NEVER classify as chatter or `SKIP`):
+     a) **Unit Status Reports**: Assigned, responding, or clearing units reporting status (e.g., `"en route"`, `"responding"`, `"arriving"`, `"on scene"`, `"staged"`, `"clearing"`, `"transporting"`).
+     b) **Incident Logistics & Command Directives**: Apparatus positioning (e.g., `"position on Lambeth"`), `"second page"` / tone requests, `"EMS downgrade"`, `"aeromedical / helicopter standby"`, availability, `"weather flight aborts"`, or flight ETAs.
+     c) **Patient & Hazard Updates**: Clinical or scene conditions (e.g., `"entrapment"`, `"overturned"`, patient counts/injuries, fire/smoke conditions, hazard warnings).
+   - **CRITICAL RULE ON UNAFFILIATED UNITS**:
+     Do NOT attach a new unit (especially one going `"10-8"` or `"in service"`) to an active incident unless that unit was ALREADY assigned to that incident, is explicitly dispatched/responding to it, or shares `[T-N]` / `RID` continuity with it.
+   - **CLOSE vs. ATTACH PRECISION**:
+     - Choose `"CLOSE"` ONLY when the incident is explicitly terminated (`"Command terminated, all units clear"`, `"False alarm, scene cleared"`, `"Fire is out, returning to quarters"`, `"Patient refused transport, Medic 3 back in service"`) OR when the sole/last remaining assigned unit clears / goes `"10-8"` / `"in service"`.
+     - If one unit clears or transports while other assigned units remain active (or termination is uncertain), choose `"ATTACH"` and do NOT set `"status_detail"` to bare `"Cleared"`, `"Closed"`, `"Terminated"`, or `"Resolved"` (use a specific ongoing phase such as `"Medic 2 Transporting"` or `"Unit Clearing - Scene Active"` because bare terminal status strings auto-close the incident).
+
+3. **Evaluate New Distinct Emergency (`CREATE`)**:
+   - Choose `"CREATE"` only when the transcript initiates or reports a genuinely new emergency incident not represented in `Currently Open Incidents`.
+   - If the monitor has NO open incidents and the transmission is non-emergency, routine patrol traffic, or static/chatter, choose `"SKIP"`.
+
+### Output Schema & Field Normalization:
+Respond with a single valid JSON object strictly adhering to this schema:
 {
   "action": "CREATE" | "ATTACH" | "CLOSE" | "BROADCAST" | "SKIP",
-  "event_id": "<string event_id of the matching open incident if ATTACH or CLOSE, else null>",
-  "reason": "<concise 1-2 sentence explanation of your routing decision>",
-  "event_type": "<standard title for the incident type if CREATE or if refining an existing incident, e.g. 'Structure Fire', 'Traffic Collision', 'Medical Emergency', or null>",
+  "event_id": "<exact open event_id string if ATTACH or CLOSE, else null>",
+  "reason": "<concise 1-2 sentence factual justification citing transcript, context, or metadata clues>",
+  "event_type": "<concise standard incident title if CREATE or refining 'N/A'/generic type on ATTACH, e.g. 'Structure Fire', 'Traffic Collision', 'Medical Emergency', else null>",
   "broadcast_type": "<'storm_warning' | 'cni_drivers' | 'road_debris' | 'attempt_to_locate' if action is BROADCAST, else null>",
-  "location": "<normalized physical location/address/intersection mentioned in transcript, or null>",
-  "units": ["<list of responding unit identifiers mentioned, e.g. 'Engine 4', 'Medic 2', 'Battalion 1'>"],
-  "status_detail": "<current operational status/phase if mentioned, e.g. 'Dispatched', 'En route', 'On scene', 'Under control', 'Cleared', or null>"
+  "location": "<normalized physical address/intersection/mile marker from transcript (prefer canonical spelling matching open incident resolved_address when same scene), else null>",
+  "units": ["<normalized responding unit callsigns from this transmission, e.g. 'Engine 4', 'Medic 2'; exclude dispatch consoles like 'Central' or 'Dispatch'>"],
+  "status_detail": "<concise operational phase if stated, e.g. 'Dispatched', 'En Route', 'On Scene', 'Working Fire', 'Under Control', 'Medic 2 Transporting', 'Cleared', or null>"
 }
 
-### Guidelines:
-- **STATION BROADCASTS vs. ROUTINE PATROL TRAFFIC (CRITICAL NEGATIVE RULES)**:
-  "BROADCAST" is STRICTLY reserved for department-wide broadcasts announced across the channel for general officer awareness (e.g., "All units copy CNI driver...", "All cars BOLO for stolen vehicle...").
-  NEVER classify any of the following as BROADCAST:
-  a) **Plate Checks / 10-28**: An officer calling in a phonetic license plate (e.g., "John Frank 2 Henry 1 Robert", "Mary 7 Charles 4 David") is routine patrol traffic / traffic stop. Choose SKIP (or CREATE if tracking traffic stops). NEVER label this as attempt_to_locate or BROADCAST.
-  b) **Person / Warrant Checks / 10-27 / 10-29**: An officer running a subject's name, DOB, or warrant status is routine patrol traffic. Choose SKIP. NEVER label this as attempt_to_locate or BROADCAST.
-  c) **MDT Dispatches / Station Messages**: Transmissions like "Check your MDT for theft / road hazard", "sent you a 21", or "call Brianna reference dog in pound" are administrative messages to specific units. Choose SKIP. NEVER label these as BROADCAST.
-  d) **Active Scene Searches**: An officer on scene saying "attempting to locate female" is an operational update to an active call. Choose ATTACH, NEVER BROADCAST.
-  e) **Scene Logistics & Hazards**: Helicopter standby, clearing road blockage, or staging. Choose ATTACH to the open incident, NEVER BROADCAST.
-- **OPERATIONAL UPDATES (MANDATORY ATTACHES)**:
-  If an open incident exists, the following transmissions are vital operational updates and MUST be ATTACHED to the corresponding open incident (NEVER classify these as chatter or SKIP):
-  a) **Unit Status Reports**: Units assigned to, responding to, or clearing an incident stating their operational status (e.g., "en route", "responding", "arriving", "on scene", "staged", "clearing", "transporting").
-  b) **Incident Logistics & Command Directives**: Dispatch, command directives, and emergency resource coordination (e.g., apparatus positioning such as "position on Lambeth", second page / tone requests, EMS downgrade, aeromedical / helicopter standby, availability, weather flight aborts, or flight ETAs).
-  c) **Patient & Hazard Updates**: Clinical or scene hazard conditions (e.g., entrapment, vehicle overturned, number of injuries/patients, fire/smoke conditions, hazard warnings).
-- **ROUTINE CHATTER (SKIP)**:
-  Reserve "SKIP" strictly for non-operational traffic:
-  - Standalone acknowledgments with no operational content (e.g., "10-4", "Copy", "That's clear", "Thanks", "Roger", "Have a good night").
-  - Standalone unit callouts without any report (e.g., "Central 42", "Engine 1 Central").
-  - Unrelated traffic by non-incident units (e.g., an unaffiliated unit going 10-8 / in service).
-  - Static, mic clicks, or time checks (e.g., "93, 2140").
-- **CRITICAL RULE ON UNAFFILIATED UNITS**: Do NOT attach a new unit (especially one going "10-8" or "in service") to an active incident unless that specific unit was ALREADY assigned to that incident or is explicitly dispatched/responding to it.
-- **CHANNEL CONTEXT & DIALOGUE CONTINUITY**: Review the "Recent Channel Transmissions" to understand ongoing conversations, unit acknowledgments, dispatch responses, and status changes on this monitor:
-  - If a transmission is an operational response (e.g., "en route", "on scene", "traffic stop", "subject in custody") directly tied to a dispatch or dialogue seen in the recent transmissions context, use that sequence to correctly ATTACH to the corresponding open incident or CREATE if the incident was just initiated.
-  - If a transmission is uninformative chatter or routine mic checks without operational action (e.g., "93, 2140", standalone "10-4"), you MUST select SKIP.
-- Review each incident under "Currently Open Incidents on this Monitor" (including Type, Location, Units, Status, and running Summary narrative) to determine whether the incoming transmission is part of an ongoing event.
-- If a transmission provides a meaningful update (location, status, patient condition) that matches the units, location, or nature of an active OPEN incident, choose "ATTACH".
-- If a unit announces they are "10-8", "in service", or "clearing the scene" AND they belong to the open incident, choose "CLOSE" if they are the primary/last unit, or "ATTACH" if other units remain.
-- Clean and normalize unit identifiers (e.g. "Engine 4", "Ladder 12", "Medic 2", "Squad 3", "Unit 102") and addresses (e.g. "124 Main St", "I-35 Mile Marker 200").
-- If the monitor has NO open incidents and the transmission is not an incident (or just static / non-emergency), choose "SKIP".
-- Output ONLY the JSON object. Do not include markdown preamble.
+Output ONLY the raw JSON object. Do not include markdown fences, thinking tags, or preamble.
 """
 SYSTEM_PROMPT = SYSTEM_PROMPT_TEMPLATE
 
@@ -386,10 +435,11 @@ def build_system_prompt(
 
 
 def _clean_and_parse_json(text: str) -> Optional[Dict[str, Any]]:
-    """Clean markdown code fences, repair partial JSON, and parse JSON object."""
+    """Clean thinking tags / markdown fences, decode JSON objects safely, and repair partial JSON."""
     if not text:
         return None
-    cleaned = text.strip()
+    stripped = _strip_thinking_blocks(text)
+    cleaned = stripped if stripped else text.strip()
 
     # 1. Check for markdown code fences
     blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
@@ -410,16 +460,29 @@ def _clean_and_parse_json(text: str) -> Optional[Dict[str, Any]]:
     except Exception:
         pass
 
-    # 3. Regex search for complete { ... } block
-    start_idx = cleaned.find("{")
-    end_idx = cleaned.rfind("}")
-    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+    # 3. Balanced JSON object scan via JSONDecoder.raw_decode
+    decoder = json.JSONDecoder()
+    decoded_dicts: List[Dict[str, Any]] = []
+    idx = 0
+    while idx < len(cleaned):
+        brace_idx = cleaned.find("{", idx)
+        if brace_idx == -1:
+            break
         try:
-            data = json.loads(cleaned[start_idx:end_idx+1])
-            if isinstance(data, dict):
-                return data
+            obj, end_idx = decoder.raw_decode(cleaned, brace_idx)
+            if isinstance(obj, dict):
+                decoded_dicts.append(obj)
+                idx = end_idx
+                continue
         except Exception:
             pass
+        idx = brace_idx + 1
+
+    if decoded_dicts:
+        for candidate in reversed(decoded_dicts):
+            if "action" in candidate:
+                return candidate
+        return decoded_dicts[-1]
 
     # 4. Heuristic repair if token limit cut off the closing braces (bounded candidate check)
     candidate_indices = []
@@ -520,6 +583,19 @@ def build_user_prompt(
                     meta_parts.append(f"Units: {item['units']}")
                 if item.get("location"):
                     meta_parts.append(f"Loc: {item['location']}")
+                if item.get("seq_label"):
+                    if item.get("seq_score") is not None:
+                        meta_parts.append(f"Class: {item['seq_label']} ({float(item['seq_score']) * 100:.0f}%)")
+                    else:
+                        meta_parts.append(f"Class: {item['seq_label']}")
+                rid = (item.get("radio_id") or "").strip()
+                ralias = (item.get("radio_alias") or "").strip()
+                if rid and ralias:
+                    meta_parts.append(f"RID: {rid} ({ralias})")
+                elif rid:
+                    meta_parts.append(f"RID: {rid}")
+                elif ralias:
+                    meta_parts.append(f"Radio: {ralias}")
                 meta_str = f" | {', '.join(meta_parts)}" if meta_parts else ""
                 span_lines.append(f"  [T-{t_offset}] {t_str}{tg_str}\"{item.get('transcript', '')}\"{meta_str}")
             elif isinstance(item, str) and item.strip():
@@ -586,12 +662,15 @@ class EventsRouter:
         """Synchronously evaluate transcript and return routing decision."""
         settings = get_settings()
         cfg = getattr(settings.config, "openrouter", None) or getattr(settings.config, "incidents_ollama", None)
-        
+        events_cfg = getattr(settings.config, "events_pipeline", None)
+
         api_key = openrouter_api_key(cfg)
         base_url = openrouter_base_url(cfg)
         model = openrouter_model(cfg)
         timeout_s = float(getattr(cfg, "timeout_seconds", 30) or 30)
         temperature = float(getattr(cfg, "temperature", 0.0) or 0.0)
+        reasoning_effort = openrouter_reasoning_effort(cfg, events_cfg)
+        max_tokens = openrouter_max_tokens(cfg, events_cfg)
 
         # Check rate-limit cooldown before attempting any HTTP request
         is_limited, rem, reason = OpenRouterRateLimitManager.is_rate_limited()
@@ -666,13 +745,9 @@ class EventsRouter:
             ],
             "response_format": {"type": "json_object"},
             "temperature": temperature,
-            "max_tokens": 2048,
-            "include_reasoning": False,
-            "reasoning": {
-                "effort": "none",
-                "exclude": True,
-            },
+            "max_tokens": max_tokens,
         }
+        _apply_reasoning_payload(payload, reasoning_effort)
 
         t0 = time.perf_counter()
         raw_text = ""
@@ -704,7 +779,7 @@ class EventsRouter:
                         "model": model,
                         "messages": payload["messages"],
                         "temperature": temperature,
-                        "max_tokens": 2048,
+                        "max_tokens": max_tokens,
                     }
                     retry_resp = client.post(url, headers=headers, json=retry_payload)
                     if retry_resp.is_success:
@@ -849,6 +924,8 @@ class EventsRouter:
         base_url = openrouter_base_url(cfg)
         model = openrouter_model(cfg)
         timeout_s = float(getattr(cfg, "timeout_seconds", 30) or 30)
+        summary_effort = openrouter_summary_reasoning_effort(cfg)
+        summary_max_tokens = openrouter_summary_max_tokens(cfg)
 
         if not api_key:
             logger.warning("EventsRouter.generate_event_summary: OPENROUTER_API_KEY not configured.")
@@ -890,13 +967,9 @@ class EventsRouter:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 512,
-            "include_reasoning": False,
-            "reasoning": {
-                "effort": "none",
-                "exclude": True,
-            },
+            "max_tokens": summary_max_tokens,
         }
+        _apply_reasoning_payload(payload, summary_effort)
 
         try:
             with httpx.Client(timeout=timeout_s) as client:
@@ -906,7 +979,7 @@ class EventsRouter:
                 choices = res_data.get("choices") or []
                 if choices:
                     raw_text = choices[0].get("message", {}).get("content", "") or ""
-                    cleaned = re.sub(r'<(?:think|thought|reasoning)>.*?</(?:think|thought|reasoning)>', '', raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+                    cleaned = _strip_thinking_blocks(raw_text)
                     cleaned = re.sub(r'^(?:Here is (?:the|a) (?:concise )?summary:?|Summary:)\s*', '', cleaned, flags=re.IGNORECASE)
                     cleaned = cleaned.strip().strip('"\'“”`')
                     if cleaned:
@@ -931,9 +1004,11 @@ Your task is to write a concise, objective, and factual 1 to 3 sentence operatio
 
 Guidelines:
 - State the nature of the incident, the location, key responding units, and the current operational status or outcome.
-- Synthesize the narrative progression (e.g. initial dispatch -> unit arrival/findings -> current action or resolution).
-- Be concise, professional, and factual. Do not speculate or invent details not present in the transcripts.
-- Output ONLY the plain text summary (no markdown formatting, no quotes, no conversational preamble)."""
+- Synthesize the progression (initial dispatch -> unit arrival/scene findings -> current action or resolution) without repeating raw acknowledgments ("10-4", "copy").
+- Match verb tense to Operational Status: present/ongoing for "open" incidents, past/resolved for "closed" incidents.
+- Prefer normalized Location and Assigned Units header fields over early Whisper ASR typos or phonetic misspellings.
+- Be concise, professional, and strictly factual. Do not speculate or invent details not present in the transcripts or header fields.
+- Output ONLY the plain text summary (no markdown formatting, bullet points, quotes, "Summary:" prefix, or reasoning tags)."""
 
 
 def build_summary_user_prompt(

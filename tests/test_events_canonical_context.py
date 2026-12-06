@@ -893,3 +893,323 @@ def test_settings_save_config_auto_restart():
         app.dependency_overrides.clear()
 
 
+def test_system_prompt_modernbert_and_radio_metadata_guidance():
+    """Verify SYSTEM_PROMPT covers all 7 ModernBERT classes, Radio Metadata RID continuity, anti-duplicate, and ATTACH status guard."""
+    prompt = build_system_prompt()
+
+    for seq_cls in (
+        "INITIAL_DISPATCH",
+        "DISPATCH_TO_UNIT",
+        "UNIT_TO_DISPATCH",
+        "UNIT_TO_UNIT",
+        "UNIT_ACKNOWLEDGE",
+        "DISPATCH_ACKNOWLEDGE",
+        "NOISE_OR_GARBLED",
+    ):
+        assert seq_cls in prompt, f"Expected ModernBERT seq_label {seq_cls} in SYSTEM_PROMPT"
+
+    assert "Radio Metadata" in prompt
+    assert "RID" in prompt
+    assert "ANTI-DUPLICATE RULE" in prompt
+    assert "CLOSE vs. ATTACH PRECISION" in prompt
+    assert '"Cleared"' in prompt and '"Terminated"' in prompt and '"Resolved"' in prompt
+
+
+def test_build_user_prompt_recent_spans_with_seq_label_and_radio_metadata():
+    """Verify recent_spans renders Class and RID/Radio when present and omits cleanly when absent."""
+    recent_spans = [
+        {
+            "transcript": "Engine 4 respond to 120 Oak St",
+            "talkgroup": "FIRE-DISP",
+            "units": "Engine 4",
+            "location": "120 Oak St",
+            "time": "09:15:00",
+            "seq_label": "INITIAL_DISPATCH",
+            "seq_score": 0.94,
+            "radio_id": "104422",
+            "radio_alias": "Engine 4",
+        },
+        {
+            "transcript": "Copy en route",
+            "talkgroup": "FIRE-DISP",
+            "units": "",
+            "location": "",
+            "time": "09:15:12",
+            "seq_label": "UNIT_TO_DISPATCH",
+            "seq_score": None,
+            "radio_id": "104422",
+        },
+    ]
+
+    prompt = build_user_prompt(
+        monitor_name="County Fire",
+        talkgroup="FIRE-DISP",
+        transcript="On scene at Oak",
+        recent_spans=recent_spans,
+    )
+
+    assert (
+        '[T-2] (09:15:00) [FIRE-DISP] "Engine 4 respond to 120 Oak St" '
+        '| Units: Engine 4, Loc: 120 Oak St, Class: INITIAL_DISPATCH (94%), RID: 104422 (Engine 4)'
+    ) in prompt
+    assert (
+        '[T-1] (09:15:12) [FIRE-DISP] "Copy en route" '
+        '| Class: UNIT_TO_DISPATCH, RID: 104422'
+    ) in prompt
+
+
+def test_clean_and_parse_json_strips_think_blocks_with_braces():
+    """Verify _clean_and_parse_json ignores braces inside <think> blocks and parses the decision JSON."""
+    from app.services.events_router_engine import _clean_and_parse_json
+
+    raw = (
+        '<think>\n'
+        'Wait, could this match {"event_id": "evt_wrong"}? No, let us inspect.\n'
+        'Maybe action should be {"note": "check"} first.\n'
+        '</think>\n'
+        'Decision note: {"meta": 1} -> final output:\n'
+        '{"action": "ATTACH", "event_id": "evt_real", "reason": "Matched RID continuity.", '
+        '"event_type": null, "broadcast_type": null, "location": null, "units": ["Engine 4"], "status_detail": "En Route"}'
+    )
+    parsed = _clean_and_parse_json(raw)
+    assert parsed is not None
+    assert parsed["action"] == "ATTACH"
+    assert parsed["event_id"] == "evt_real"
+    assert parsed["units"] == ["Engine 4"]
+
+
+def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
+    """Verify OpenRouter reasoning_effort & max_tokens configuration, legacy fallback, and summary settings."""
+    from unittest.mock import MagicMock
+    from app.config import (
+        Config,
+        OpenRouterConfig,
+        openrouter_max_tokens,
+        openrouter_reasoning_effort,
+        openrouter_summary_max_tokens,
+        openrouter_summary_reasoning_effort,
+    )
+
+    # 1. Default OpenRouterConfig uses low reasoning and 2048 tokens; summary defaults to none / 512
+    default_or = OpenRouterConfig()
+    assert openrouter_reasoning_effort(default_or) == "low"
+    assert openrouter_max_tokens(default_or) == 2048
+    assert openrouter_summary_reasoning_effort(default_or) == "none"
+    assert openrouter_summary_max_tokens(default_or) == 512
+
+    # 2. Legacy events_pipeline overrides apply when OpenRouterConfig fields are unset
+    legacy_ep = EventsPipelineConfig(llm_routing_reasoning_effort="medium", llm_routing_max_tokens=3072)
+    assert openrouter_reasoning_effort(default_or, legacy_ep) == "medium"
+    assert openrouter_max_tokens(default_or, legacy_ep) == 3072
+
+    # Explicit OpenRouterConfig overrides legacy fields
+    explicit_or = OpenRouterConfig(reasoning_effort="none", max_tokens=1024, summary_reasoning_effort="minimal", summary_max_tokens=768)
+    assert openrouter_reasoning_effort(explicit_or, legacy_ep) == "none"
+    assert openrouter_max_tokens(explicit_or, legacy_ep) == 1024
+    assert openrouter_summary_reasoning_effort(explicit_or) == "minimal"
+    assert openrouter_summary_max_tokens(explicit_or) == 768
+
+    # 3. Verify HTTP payloads sent by route_transcript and generate_event_summary
+    monkeypatch.setattr("app.services.events_router_engine.openrouter_api_key", lambda cfg: "test_key")
+    monkeypatch.setattr("app.services.events_router_engine.openrouter_base_url", lambda cfg: "https://openrouter.ai/api/v1")
+    monkeypatch.setattr("app.services.events_router_engine.openrouter_model", lambda cfg: "nvidia/nemotron-3.5-super-vl")
+
+    sent_payloads = []
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.is_success = True
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": '{"action": "SKIP", "event_id": null, "reason": "ok", "event_type": null, "broadcast_type": null, "location": null, "units": [], "status_detail": null}'}}]
+    }
+
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+
+    def _capture_post(url, headers=None, json=None):
+        sent_payloads.append(json)
+        return mock_resp
+
+    mock_client.post.side_effect = _capture_post
+    monkeypatch.setattr("httpx.Client", lambda **kwargs: mock_client)
+
+    mock_settings_low = MagicMock()
+    mock_settings_low.config = Config(openrouter=OpenRouterConfig())
+    monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_low)
+
+    EventsRouter.route_transcript(monitor_name="Fire", talkgroup="FIRE-1", transcript="10-4")
+    assert sent_payloads[-1]["reasoning"] == {"effort": "low", "exclude": True}
+    assert "include_reasoning" not in sent_payloads[-1]
+    assert sent_payloads[-1]["max_tokens"] == 2048
+
+    mock_settings_none = MagicMock()
+    mock_settings_none.config = Config(openrouter=OpenRouterConfig(reasoning_effort="none", max_tokens=1536))
+    monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_none)
+
+    EventsRouter.route_transcript(monitor_name="Fire", talkgroup="FIRE-1", transcript="10-4")
+    assert sent_payloads[-1]["include_reasoning"] is False
+    assert sent_payloads[-1]["reasoning"] == {"effort": "none", "exclude": True}
+    assert sent_payloads[-1]["max_tokens"] == 1536
+
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": "<think>internal note</think>Engine 4 responded to Main St."}}]
+    }
+    summary = EventsRouter.generate_event_summary(
+        event_type="Structure Fire",
+        location="Main St",
+        units="Engine 4",
+        status_detail="On Scene",
+        attachments=[{"time": "12:00:00", "talkgroup": "FIRE-1", "transcript": "Engine 4 on scene"}],
+    )
+    assert summary == "Engine 4 responded to Main St."
+    assert sent_payloads[-1]["include_reasoning"] is False
+    assert sent_payloads[-1]["reasoning"] == {"effort": "none", "exclude": True}
+    assert sent_payloads[-1]["max_tokens"] == 512
+
+
+def test_pipeline_enriches_recent_spans_with_seq_label_and_policy_gated_rid():
+    """Verify process_transcript_for_monitor enriches recent_spans with seq_label and send_to_llm-gated RID/alias."""
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock, patch
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.config import Config
+    from app.database import Base
+    from app.models.event import Event, Monitor, SpanStore
+    from app.models.log_entry import LogEntry
+    from app.services.events.pipeline import process_transcript_for_monitor
+    from app.services.metadata_engine import default_metadata_config, invalidate_metadata_config_cache, save_metadata_config
+
+    eng = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    Session = sessionmaker(bind=eng)
+
+    invalidate_metadata_config_cache()
+    db = Session()
+    try:
+        mon = Monitor(name="County Fire", enabled=True, talkgroup_ids='["FIRE-DISP"]')
+        db.add(mon)
+        db.flush()
+
+        ev = Event(
+            event_id="evt_active_1",
+            monitor_id=mon.id,
+            status="open",
+            event_type="Structure Fire",
+            location="100 Main St",
+            units="Engine 4",
+            status_detail="Dispatched",
+        )
+        db.add(ev)
+
+        log_prev = LogEntry(
+            filename="prev.wav",
+            talkgroup="FIRE-DISP",
+            transcript="Engine 4 responding to 100 Main St",
+            radio_id="104422",
+            radio_alias="Engine 4",
+            timestamp=datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc),
+        )
+        log_curr = LogEntry(
+            filename="curr.wav",
+            talkgroup="FIRE-DISP",
+            transcript="On scene, light smoke showing",
+            radio_id="104422",
+            radio_alias="Engine 4",
+            timestamp=datetime(2026, 12, 6, 12, 1, 0, tzinfo=timezone.utc),
+        )
+        db.add_all([log_prev, log_curr])
+        db.flush()
+
+        prev_span = SpanStore(
+            monitor_id=mon.id,
+            talkgroup="FIRE-DISP",
+            transcript="Engine 4 responding to 100 Main St",
+            units="Engine 4",
+            locations="100 Main St",
+            log_entry_id=log_prev.id,
+            seq_label="INITIAL_DISPATCH",
+            seq_score=0.95,
+        )
+        db.add(prev_span)
+        db.commit()
+
+        # Enable send_to_llm for radio_id, disable for radio_alias
+        meta_cfg = default_metadata_config()
+        meta_cfg.fields["radio_id"].send_to_llm = True
+        meta_cfg.fields["radio_alias"].send_to_llm = False
+        save_metadata_config(db, meta_cfg)
+
+        app_cfg = Config(
+            events_pipeline=EventsPipelineConfig(
+                enabled=True,
+                ner_only=False,
+                ner_model_path="./models/incident_modernbert_multitask",
+            )
+        )
+        mock_settings = MagicMock()
+        mock_settings.config = app_cfg
+
+        curr_analysis = {
+            "seq_label": "UNIT_TO_DISPATCH",
+            "seq_score": 0.91,
+            "seq_scores": {"UNIT_TO_DISPATCH": 0.91},
+            "entities": {"STATUS": ["on scene"]},
+            "raw_output": [],
+            "suppressed_by_noise": False,
+            "latency_ms": 2.0,
+        }
+
+        with (
+            patch("app.services.events.pipeline.EventsSessionLocal", Session),
+            patch("app.services.events.pipeline.LogsSessionLocal", Session),
+            patch("app.services.events.pipeline.get_settings", return_value=mock_settings),
+            patch("app.services.events.pipeline.analyze_transcript", return_value=curr_analysis),
+            patch("app.services.events.pipeline.EventsRouter") as mock_router,
+            patch("app.services.events.pipeline.append_pipeline_debug"),
+        ):
+            mock_router.route_transcript.return_value = {
+                "action": "SKIP",
+                "event_id": None,
+                "reason": "test",
+                "event_type": None,
+                "broadcast_type": None,
+                "location": None,
+                "units": [],
+                "status_detail": None,
+                "raw_llm_output": "{}",
+                "duration_ms": 1.0,
+                "error": None,
+            }
+            process_transcript_for_monitor(
+                monitor_id=mon.id,
+                talkgroup="FIRE-DISP",
+                transcript="On scene, light smoke showing",
+                log_entry_id=log_curr.id,
+                log_timestamp=log_curr.timestamp,
+            )
+
+        assert mock_router.route_transcript.call_count == 1
+        call_kw = mock_router.route_transcript.call_args.kwargs
+        assert call_kw["seq_label"] == "UNIT_TO_DISPATCH"
+        assert call_kw["radio_metadata"] == {"radio_id": "104422"}
+        assert len(call_kw["recent_spans"]) == 1
+        rs = call_kw["recent_spans"][0]
+        assert rs["seq_label"] == "INITIAL_DISPATCH"
+        assert rs["seq_score"] == 0.95
+        assert rs["radio_id"] == "104422"
+        assert rs["radio_alias"] is None
+    finally:
+        db.close()
+        invalidate_metadata_config_cache()
+        eng.dispose()
+
+
+

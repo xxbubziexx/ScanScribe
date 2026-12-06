@@ -15,7 +15,7 @@ from ...models.log_entry import LogEntry
 from ..events_common import event_work_lock, parse_json_list
 from ..events_debug import append_ner as debug_append_ner, append_pipeline_debug
 from ..events_router_engine import EventsRouter
-from ..metadata_engine import build_llm_metadata_context
+from ..metadata_engine import build_llm_metadata_context, get_metadata_config
 from ..ner_service import analyze_transcript, extract_entities, load_ner_model, normalize_span_for_ner
 from ..websocket import websocket_manager
 from .context import get_global_prompt_rules, is_pure_chatter, merge_list_field
@@ -371,6 +371,17 @@ def process_transcript_for_monitor(
             .limit(recent_limit)
             .all()
         )
+        batch_log_ids = {s.log_entry_id for s in recent_spans_rows if s.log_entry_id is not None}
+        if log_entry_id is not None:
+            batch_log_ids.add(log_entry_id)
+
+        log_rows_by_id: Dict[int, LogEntry] = {}
+        if batch_log_ids:
+            for lr in logs_db.query(LogEntry).filter(LogEntry.id.in_(batch_log_ids)).all():
+                log_rows_by_id[lr.id] = lr
+
+        metadata_cfg = get_metadata_config(events_db)
+
         recent_spans: List[Dict[str, Any]] = []
         for s in reversed(recent_spans_rows):
             t_text = (s.transcript or "").strip()
@@ -387,6 +398,9 @@ def process_transcript_for_monitor(
                     except Exception:
                         time_str = ca[:8]
 
+            span_log = log_rows_by_id.get(s.log_entry_id) if s.log_entry_id is not None else None
+            span_meta = build_llm_metadata_context(span_log, cfg=metadata_cfg)
+
             recent_spans.append(
                 {
                     "id": s.id,
@@ -395,16 +409,16 @@ def process_transcript_for_monitor(
                     "units": s.units or "",
                     "location": s.locations or s.addresses or "",
                     "time": time_str,
+                    "seq_label": s.seq_label,
+                    "seq_score": s.seq_score,
+                    "radio_id": span_meta.get("radio_id"),
+                    "radio_alias": span_meta.get("radio_alias"),
                 }
             )
 
         global_rules = get_global_prompt_rules(events_db)
-        log_row = (
-            logs_db.query(LogEntry).filter(LogEntry.id == log_entry_id).first()
-            if log_entry_id is not None
-            else None
-        )
-        radio_metadata = build_llm_metadata_context(log_row)
+        log_row = log_rows_by_id.get(log_entry_id) if log_entry_id is not None else None
+        radio_metadata = build_llm_metadata_context(log_row, cfg=metadata_cfg)
         decision = EventsRouter.route_transcript(
             monitor_name=monitor.name or "",
             talkgroup=talkgroup or "",

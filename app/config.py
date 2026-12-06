@@ -169,6 +169,9 @@ class TimestampConfig(BaseModel):
     title_format_2: str = "HH-MM-SS AM/PM"   # Format: 12-36-13 PM
 
 
+VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
+
+
 class OpenRouterConfig(BaseModel):
     """OpenRouter / OpenAI-compatible API configuration for Events Pipeline single-pass router."""
     model_config = ConfigDict(protected_namespaces=())
@@ -178,6 +181,10 @@ class OpenRouterConfig(BaseModel):
     model_name: str = "google/gemini-2.5-flash"
     timeout_seconds: int = 30
     temperature: float = 0.0
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "low"
+    max_tokens: int = 2048
+    summary_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "none"
+    summary_max_tokens: int = 512
 
 
 # Backward compatibility alias / deprecation
@@ -222,6 +229,82 @@ def openrouter_model(cfg: Optional[OpenRouterConfig] = None) -> str:
     if env:
         return env
     return "google/gemini-2.5-flash"
+
+
+def openrouter_reasoning_effort(cfg: Optional[OpenRouterConfig] = None, events_cfg: Any = None) -> str:
+    """Effective reasoning effort for OpenRouter routing decisions."""
+    env = (os.getenv("OPENROUTER_REASONING_EFFORT") or "").strip().lower()
+    if env in VALID_REASONING_EFFORTS:
+        return env
+    if cfg is not None and "reasoning_effort" in getattr(cfg, "model_fields_set", set()):
+        val = str(getattr(cfg, "reasoning_effort", "") or "").strip().lower()
+        if val in VALID_REASONING_EFFORTS:
+            return val
+    if events_cfg is not None:
+        legacy_val = getattr(events_cfg, "llm_routing_reasoning_effort", None)
+        if isinstance(legacy_val, str):
+            norm = legacy_val.strip().lower()
+            if norm in VALID_REASONING_EFFORTS:
+                return norm
+    if cfg is not None:
+        val = str(getattr(cfg, "reasoning_effort", "low") or "low").strip().lower()
+        if val in VALID_REASONING_EFFORTS:
+            return val
+    return "low"
+
+
+def openrouter_max_tokens(cfg: Optional[OpenRouterConfig] = None, events_cfg: Any = None) -> int:
+    """Effective max_tokens budget for OpenRouter routing decisions."""
+    env = (os.getenv("OPENROUTER_MAX_TOKENS") or "").strip()
+    if env:
+        try:
+            parsed = int(env)
+            if parsed > 0:
+                return max(256, parsed)
+        except ValueError:
+            pass
+    if cfg is not None and "max_tokens" in getattr(cfg, "model_fields_set", set()):
+        raw = getattr(cfg, "max_tokens", None)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return max(256, raw)
+    if events_cfg is not None:
+        legacy_raw = getattr(events_cfg, "llm_routing_max_tokens", None)
+        if isinstance(legacy_raw, int) and not isinstance(legacy_raw, bool) and legacy_raw > 0:
+            return max(256, legacy_raw)
+    if cfg is not None:
+        raw = getattr(cfg, "max_tokens", None)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return max(256, raw)
+    return 2048
+
+
+def openrouter_summary_reasoning_effort(cfg: Optional[OpenRouterConfig] = None) -> str:
+    """Effective reasoning effort for OpenRouter incident header summaries."""
+    env = (os.getenv("OPENROUTER_SUMMARY_REASONING_EFFORT") or "").strip().lower()
+    if env in VALID_REASONING_EFFORTS:
+        return env
+    if cfg is not None:
+        val = str(getattr(cfg, "summary_reasoning_effort", "none") or "none").strip().lower()
+        if val in VALID_REASONING_EFFORTS:
+            return val
+    return "none"
+
+
+def openrouter_summary_max_tokens(cfg: Optional[OpenRouterConfig] = None) -> int:
+    """Effective max_tokens budget for OpenRouter incident header summaries."""
+    env = (os.getenv("OPENROUTER_SUMMARY_MAX_TOKENS") or "").strip()
+    if env:
+        try:
+            parsed = int(env)
+            if parsed > 0:
+                return max(128, parsed)
+        except ValueError:
+            pass
+    if cfg is not None:
+        raw = getattr(cfg, "summary_max_tokens", None)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return max(128, raw)
+    return 512
 
 
 # Deprecated helper aliases for backward compatibility
