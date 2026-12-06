@@ -16,6 +16,8 @@ import json
 import webbrowser
 import logging
 
+from . import db_backup
+
 logger = logging.getLogger("scanscribe.server_control")
 
 if sys.platform == "win32":
@@ -849,21 +851,8 @@ def print_update_banner(update_info: dict | None) -> None:
     print(banner)
 
 
-def cmd_update(args) -> int:
-    """Update ScanScribe codebase, sync packages, and run database migrations."""
-    branch = getattr(args, "branch", "main") or "main"
-    force = getattr(args, "force", False)
-    auto_yes = getattr(args, "yes", False)
-    auto_restart = getattr(args, "restart", False)
-
-    print(f"\n========================================================")
-    print(f"               ScanScribe Update Manager                ")
-    print(f"========================================================")
-    print(f"  Target Branch : {branch}")
-    print(f"  Install Root  : {BASE_DIR}\n")
-
-    # Check if instance is running before executing any update operations
-    target_port = getattr(args, "port", None) or DEFAULT_PORT
+def _is_instance_running(target_port: int) -> tuple[bool, int | None, int]:
+    """Return (is_running, pid, port) for any running ScanScribe instance."""
     pid, port = _get_stored_pid(fallback_port=target_port)
     if not pid:
         pid = _find_pid_listening_on_port(target_port)
@@ -874,6 +863,199 @@ def cmd_update(args) -> int:
     if not is_running and _check_health(port, timeout=0.5):
         is_running = True
 
+    return is_running, pid, port
+
+
+def _capture_git_rollback_state(repo_dir: Path) -> tuple[str | None, bool]:
+    """Return (full_head_sha, working_tree_clean) for safe rollback on failed updates."""
+    try:
+        full_sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_dir),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+
+    try:
+        porcelain = subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=str(repo_dir),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        return full_sha or None, (porcelain == "")
+    except (OSError, subprocess.SubprocessError):
+        return full_sha or None, False
+
+
+def _print_backup_summary(manifest: dict | None) -> None:
+    if not manifest:
+        print("[i] No existing database or config files found to back up.")
+        return
+    files = manifest.get("files") or {}
+    items = []
+    if files.get("db", {}).get("backed_up"):
+        size_mb = files["db"].get("size_bytes", 0) / (1024 * 1024)
+        items.append(f"scanscribe.db ({size_mb:.1f} MB)")
+    if files.get("config", {}).get("backed_up"):
+        items.append("config.yml")
+    if files.get("env", {}).get("backed_up"):
+        items.append(".env")
+    print(f"[✓] Backup created: {manifest['snapshot_dir']}")
+    if items:
+        print(f"    Included: {', '.join(items)}")
+
+
+def cmd_backup(args) -> int:
+    """Create a verified backup snapshot of scanscribe.db, config.yml, and .env."""
+    reason = getattr(args, "reason", "manual")
+    if not isinstance(reason, str) or not reason.strip():
+        reason = "manual"
+    raw_keep = getattr(args, "keep", db_backup.DEFAULT_KEEP_BACKUPS)
+    keep = raw_keep if isinstance(raw_keep, int) and not isinstance(raw_keep, bool) else db_backup.DEFAULT_KEEP_BACKUPS
+
+    git_sha, _ = _capture_git_rollback_state(BASE_DIR) if (BASE_DIR / ".git").is_dir() else (None, False)
+    try:
+        manifest = db_backup.create_backup(
+            reason=reason,
+            base_dir=BASE_DIR,
+            keep=keep,
+            git_sha=git_sha,
+            git_branch=current_branch() if git_sha else None,
+        )
+    except db_backup.BackupError as exc:
+        print(f"[X] Backup failed: {exc}", file=sys.stderr)
+        return 1
+
+    _print_backup_summary(manifest)
+    return 0
+
+
+def cmd_backups(args) -> int:
+    """List available ScanScribe database and configuration backup snapshots."""
+    items = db_backup.list_backups(base_dir=BASE_DIR)
+    if not items:
+        paths = db_backup.resolve_install_paths(BASE_DIR)
+        print(f"[i] No backups found in {paths['backup_root']}.")
+        return 0
+
+    print("\n========================================================")
+    print("               ScanScribe Backup Snapshots              ")
+    print("========================================================")
+    for item in items:
+        files = item.get("files") or {}
+        parts = []
+        if files.get("db", {}).get("backed_up"):
+            db_mb = files["db"].get("size_bytes", 0) / (1024 * 1024)
+            parts.append(f"db ({db_mb:.1f} MB)")
+        if files.get("config", {}).get("backed_up"):
+            parts.append("config.yml")
+        if files.get("env", {}).get("backed_up"):
+            parts.append(".env")
+        sha = (item.get("git_sha") or "")[:7]
+        sha_txt = f"  sha={sha}" if sha else ""
+        print(
+            f"  {item.get('snapshot_id')}\n"
+            f"    created={item.get('created_at')}  reason={item.get('reason')}{sha_txt}\n"
+            f"    files={', '.join(parts) if parts else 'none'}"
+        )
+    print("========================================================\n")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    """Restore scanscribe.db and/or config files from a backup snapshot."""
+    target_port = getattr(args, "port", None)
+    if not isinstance(target_port, int) or isinstance(target_port, bool):
+        target_port = DEFAULT_PORT
+
+    is_running, pid, port = _is_instance_running(target_port)
+    if is_running:
+        pid_info = f" (PID: {pid})" if pid else ""
+        print(f"[X] Error: ScanScribe is currently running on port {port}{pid_info}.")
+        print("[X] Stop ScanScribe before restoring to prevent file locking and database corruption.")
+        print("[!] Please run 'scanscribe stop' before running 'scanscribe restore'.\n")
+        return 1
+
+    snapshot = getattr(args, "snapshot", None)
+    if not isinstance(snapshot, str):
+        snapshot = None
+    latest = getattr(args, "latest", False) is True
+    db_only = getattr(args, "db_only", False) is True
+    config_only = getattr(args, "config_only", False) is True
+    auto_yes = getattr(args, "yes", False) is True
+
+    if not snapshot and not latest:
+        print("[!] Specify a snapshot ID/path or pass --latest.", file=sys.stderr)
+        cmd_backups(args)
+        return 1
+
+    paths = db_backup.resolve_install_paths(BASE_DIR)
+    try:
+        if latest:
+            available = db_backup.list_backups(backup_root=paths["backup_root"])
+            if not available:
+                print(f"[X] No backups found in {paths['backup_root']}.", file=sys.stderr)
+                return 1
+            snap_label = available[0]["snapshot_id"]
+        else:
+            snap_label = str(snapshot)
+
+        if not auto_yes:
+            targets = "scanscribe.db" if db_only else ("config.yml and .env" if config_only else "scanscribe.db, config.yml, and .env")
+            try:
+                resp = input(f"Restore {targets} from '{snap_label}'? [y/N]: ").strip().lower()
+            except (KeyboardInterrupt, EOFError):
+                print("\nRestore cancelled.")
+                return 0
+            if resp not in ("y", "yes"):
+                print("Restore cancelled.")
+                return 0
+
+        res = db_backup.restore_backup(
+            snapshot=snapshot,
+            latest=latest,
+            restore_db=not config_only,
+            restore_config=not db_only,
+            restore_env=not db_only,
+            base_dir=BASE_DIR,
+        )
+    except db_backup.RestoreError as exc:
+        print(f"[X] Restore failed: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"[✓] Restored {', '.join(res['restored_files'])} from snapshot '{res['snapshot_id']}'.")
+    return 0
+
+
+def cmd_update(args) -> int:
+    """Update ScanScribe codebase, sync packages, and run database migrations."""
+    branch = getattr(args, "branch", "main") or "main"
+    force = getattr(args, "force", False) is True
+    auto_restart = getattr(args, "restart", False) is True
+    no_backup = getattr(args, "no_backup", False) is True
+    raw_keep = getattr(args, "keep_backups", db_backup.DEFAULT_KEEP_BACKUPS)
+    keep_backups = (
+        raw_keep
+        if isinstance(raw_keep, int) and not isinstance(raw_keep, bool)
+        else db_backup.DEFAULT_KEEP_BACKUPS
+    )
+
+    print(f"\n========================================================")
+    print(f"               ScanScribe Update Manager                ")
+    print(f"========================================================")
+    print(f"  Target Branch : {branch}")
+    print(f"  Install Root  : {BASE_DIR}\n")
+
+    # Check if instance is running before executing any update operations
+    target_port = getattr(args, "port", None)
+    if not isinstance(target_port, int) or isinstance(target_port, bool):
+        target_port = DEFAULT_PORT
+
+    is_running, pid, port = _is_instance_running(target_port)
+
     if is_running:
         pid_info = f" (PID: {pid})" if pid else ""
         print(f"[X] Error: ScanScribe is currently running on port {port}{pid_info}.")
@@ -881,8 +1063,37 @@ def cmd_update(args) -> int:
         print("[!] Please run 'scanscribe stop' before running 'scanscribe update'.\n")
         return 1
 
+    paths = db_backup.resolve_install_paths(BASE_DIR)
+    try:
+        mig_state = db_backup.get_db_migration_state(paths["db_path"], BASE_DIR)
+    except db_backup.BackupError as exc:
+        print(f"[X] Could not inspect database before update: {exc}", file=sys.stderr)
+        return 1
+
     git_dir = BASE_DIR / ".git"
     is_git = git_dir.is_dir()
+    pre_update_sha: str | None = None
+    was_clean = False
+    snapshot: dict | None = None
+
+    def _ensure_pre_update_backup(commit_sha: str | None = None) -> bool:
+        nonlocal snapshot
+        if no_backup or snapshot is not None:
+            return True
+        print("[*] Creating pre-update backup (scanscribe.db, config.yml, .env)...")
+        try:
+            snapshot = db_backup.create_backup(
+                reason="update",
+                base_dir=BASE_DIR,
+                keep=keep_backups,
+                git_sha=commit_sha,
+                git_branch=branch,
+            )
+        except db_backup.BackupError as exc:
+            print(f"[X] Pre-update backup failed; aborting update: {exc}", file=sys.stderr)
+            return False
+        _print_backup_summary(snapshot)
+        return True
 
     if is_git:
         try:
@@ -907,7 +1118,13 @@ def cmd_update(args) -> int:
 
             if local_sha == remote_sha and not force:
                 print(f"[✓] ScanScribe is already up to date ({local_sha} on {branch}).")
+                if mig_state["state"] == "pending":
+                    if not _ensure_pre_update_backup(commit_sha=local_sha):
+                        return 1
             else:
+                pre_update_sha, was_clean = _capture_git_rollback_state(BASE_DIR)
+                if not _ensure_pre_update_backup(commit_sha=pre_update_sha or local_sha):
+                    return 1
                 print(f"[*] Updating from {local_sha} -> {remote_sha}...")
                 subprocess.run(
                     ["git", "pull", "origin", branch],
@@ -919,6 +1136,8 @@ def cmd_update(args) -> int:
             print(f"[X] Git update failed: {e}")
             return 1
     else:
+        if not _ensure_pre_update_backup():
+            return 1
         print(f"[*] Non-git installation detected. Downloading archive from GitHub...")
         zip_url = f"https://github.com/xxbubziexx/scanscribe/archive/refs/heads/{branch}.zip"
         temp_zip = Path(os.environ.get("TEMP", "/tmp")) / f"scanscribe-{branch}.zip"
@@ -944,7 +1163,9 @@ def cmd_update(args) -> int:
             shutil.rmtree(temp_extract, ignore_errors=True)
             temp_zip.unlink(missing_ok=True)
         except Exception as e:
-            print(f"[X] Archive update failed: {e}")
+            print(f"[X] Archive update failed: {e}", file=sys.stderr)
+            if snapshot is not None:
+                print(f"[i] Pre-update backup is preserved at: {snapshot['snapshot_dir']}", file=sys.stderr)
             return 1
 
     # Locate Python runtime and uv
@@ -987,17 +1208,81 @@ def cmd_update(args) -> int:
         except Exception as e:
             logger.warning("pip install fallback warning: %s", e)
 
-    # Run database migrations
-    print(f"[*] Running database migrations (alembic upgrade head)...")
+    # Refresh migration state after code pull (new revisions may have landed)
     try:
-        subprocess.run(
-            [str(venv_python), "-m", "alembic", "upgrade", "head"],
-            cwd=str(BASE_DIR),
-            check=True,
+        post_mig_state = db_backup.get_db_migration_state(paths["db_path"], BASE_DIR)
+    except db_backup.BackupError:
+        post_mig_state = mig_state
+
+    if post_mig_state["state"] == "unstamped_legacy":
+        head_str = post_mig_state["head_revisions"][0] if post_mig_state["head_revisions"] else "<current-head>"
+        print(
+            "[!] Database has existing tables without an alembic_version table (unstamped legacy schema).\n"
+            "[!] Skipping automatic 'alembic upgrade head' to avoid colliding with existing tables.\n"
+            f"[!] Back up {paths['db_path']} and run: python -m alembic stamp {head_str}"
         )
-        print("[✓] Database schema is up to date.")
-    except Exception as e:
-        print(f"[!] Warning: Alembic migration warning: {e}")
+    else:
+        print(f"[*] Running database migrations (alembic upgrade head)...")
+        try:
+            subprocess.run(
+                [str(venv_python), "-m", "alembic", "upgrade", "head"],
+                cwd=str(BASE_DIR),
+                check=True,
+            )
+            print("[✓] Database schema is up to date.")
+        except (subprocess.CalledProcessError, OSError) as exc:
+            print(f"[X] Database migration failed: {exc}", file=sys.stderr)
+            if snapshot is not None:
+                print(
+                    f"[*] Failsafe: restoring database and config from {snapshot['snapshot_dir']}...",
+                    file=sys.stderr,
+                )
+                try:
+                    res = db_backup.restore_backup(
+                        snapshot=snapshot["snapshot_dir"],
+                        base_dir=BASE_DIR,
+                    )
+                    print(
+                        f"[✓] Restored {', '.join(res['restored_files'])} from {res['snapshot_id']}.",
+                        file=sys.stderr,
+                    )
+                except db_backup.RestoreError as r_exc:
+                    print(f"[X] CRITICAL: Failsafe restore failed: {r_exc}", file=sys.stderr)
+
+            if is_git and pre_update_sha:
+                current_sha, _ = _capture_git_rollback_state(BASE_DIR)
+                if current_sha and current_sha != pre_update_sha:
+                    if was_clean:
+                        try:
+                            subprocess.run(
+                                ["git", "reset", "--hard", pre_update_sha],
+                                cwd=str(BASE_DIR),
+                                check=True,
+                            )
+                            print(
+                                f"[✓] Rolled back git repository to pre-update commit {pre_update_sha[:7]}.",
+                                file=sys.stderr,
+                            )
+                        except (subprocess.CalledProcessError, OSError) as g_exc:
+                            print(
+                                f"[!] Could not roll back git automatically ({g_exc}). "
+                                f"Run: git reset --hard {pre_update_sha}",
+                                file=sys.stderr,
+                            )
+                    else:
+                        print(
+                            "[!] Working tree had local modifications before update; "
+                            f"skipping automatic 'git reset --hard {pre_update_sha[:7]}'. "
+                            f"Review changes or reset manually: git reset --hard {pre_update_sha}",
+                            file=sys.stderr,
+                        )
+            elif snapshot is not None:
+                print(
+                    "[!] Please inspect the error before restarting ScanScribe.",
+                    file=sys.stderr,
+                )
+
+            return 1
 
     if auto_restart:
         print("\n[*] Restarting updated ScanScribe service...")

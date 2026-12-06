@@ -274,6 +274,227 @@ if ($isInteractive) {
     if (-not $IngestDir) { $IngestDir = Join-Path $InstallDir "ingest" }
 }
 
+$script:PreInstallBackupDir = ""
+$script:InstallRestoreArmed = $false
+$script:ExistingSecretKey = ""
+$script:ExistingOpenRouterKey = ""
+
+function Read-ExistingEnvKeys {
+    param([string]$TargetDir)
+    $envFile = Join-Path $TargetDir ".env"
+    if (-not (Test-Path $envFile)) { return }
+    foreach ($rawLine in (Get-Content -Path $envFile -ErrorAction SilentlyContinue)) {
+        $line = $rawLine.Trim()
+        if (-not $line -or $line.StartsWith("#") -or -not $line.Contains("=")) { continue }
+        $idx = $line.IndexOf("=")
+        $k = $line.Substring(0, $idx).Trim()
+        $v = $line.Substring($idx + 1).Trim().Trim('"').Trim("'")
+        if ($k -eq "SECRET_KEY" -and $v -and $v -ne "changeme-generate-secret-key") {
+            $script:ExistingSecretKey = $v
+        } elseif ($k -eq "OPENROUTER_API_KEY" -and $v) {
+            $script:ExistingOpenRouterKey = $v
+        }
+    }
+}
+
+function Resolve-PythonForBackup {
+    param([string]$TargetDir)
+    $venvPy = Join-Path $TargetDir ".venv\Scripts\python.exe"
+    if (Test-Path $venvPy) { return $venvPy }
+    foreach ($cmdName in @("python", "python3")) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and ($cmd.Source -notlike "*\WindowsApps\python*.exe")) {
+            return $cmd.Source
+        }
+    }
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        try {
+            $resolved = & py -3 -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $resolved -and (Test-Path $resolved.Trim())) {
+                return $resolved.Trim()
+            }
+        } catch {
+            # Ignore py launcher lookup errors
+        }
+    }
+    return $null
+}
+
+function Backup-ExistingInstall {
+    param([string]$TargetDir)
+    $dbFile = Join-Path $TargetDir "data\scanscribe.db"
+    $cfgFile = Join-Path $TargetDir "config.yml"
+    $envFile = Join-Path $TargetDir ".env"
+
+    if (-not (Test-Path $dbFile) -and -not (Test-Path $cfgFile) -and -not (Test-Path $envFile)) {
+        return
+    }
+
+    Read-ExistingEnvKeys -TargetDir $TargetDir
+    Write-Host "[*] Existing ScanScribe data/config detected; creating pre-install backup..." -ForegroundColor Cyan
+
+    $pyExe = Resolve-PythonForBackup -TargetDir $TargetDir
+    $dbBackupModule = Join-Path $TargetDir "app\db_backup.py"
+
+    if ($pyExe -and (Test-Path $dbBackupModule)) {
+        $prevPyPath = $env:PYTHONPATH
+        try {
+            $env:PYTHONPATH = $TargetDir
+            $jsonOut = & $pyExe -m app.db_backup backup --reason install --install-dir $TargetDir --json
+            if ($LASTEXITCODE -ne 0) {
+                throw "Pre-install backup via app.db_backup failed (exit $LASTEXITCODE)."
+            }
+            $parsed = ($jsonOut -join "`n") | ConvertFrom-Json
+            if ($parsed -and $parsed.snapshot_dir) {
+                $script:PreInstallBackupDir = [string]$parsed.snapshot_dir
+            }
+        } finally {
+            $env:PYTHONPATH = $prevPyPath
+        }
+    } elseif ($pyExe) {
+        $inlineBackupPy = @'
+import json, os, shutil, sqlite3, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+db_path = root / "data" / "scanscribe.db"
+cfg_path = root / "config.yml"
+env_path = root / ".env"
+backup_root = root / "data" / "backups"
+backup_root.mkdir(parents=True, exist_ok=True)
+
+total = 0
+for p in (db_path, Path(f"{db_path}-wal"), cfg_path, env_path):
+    if p.is_file():
+        total += p.stat().st_size
+if shutil.disk_usage(backup_root).free < int(total * 1.25) + 10 * 1024 * 1024:
+    print("Insufficient disk space for pre-install backup", file=sys.stderr)
+    sys.exit(1)
+
+stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+snap = backup_root / f"pre-install-{stamp}"
+idx = 2
+while snap.exists():
+    snap = backup_root / f"pre-install-{stamp}-{idx}"
+    idx += 1
+snap.mkdir(parents=True, exist_ok=False)
+
+files_meta = {"db": {"backed_up": False}, "config": {"backed_up": False}, "env": {"backed_up": False}}
+try:
+    if db_path.is_file():
+        tmp = snap / "scanscribe.db.tmp"
+        final = snap / "scanscribe.db"
+        src = sqlite3.connect(str(db_path), timeout=15.0)
+        dst = sqlite3.connect(str(tmp), timeout=15.0)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        chk = sqlite3.connect(str(tmp), timeout=15.0)
+        try:
+            rows = chk.execute("PRAGMA quick_check;").fetchall()
+        finally:
+            chk.close()
+        if rows != [("ok",)]:
+            raise RuntimeError(f"PRAGMA quick_check failed: {rows}")
+        os.replace(tmp, final)
+        files_meta["db"] = {"backed_up": True, "filename": "scanscribe.db", "size_bytes": final.stat().st_size, "quick_check": "ok"}
+    if cfg_path.is_file():
+        shutil.copy2(cfg_path, snap / "config.yml")
+        files_meta["config"] = {"backed_up": True, "filename": "config.yml", "size_bytes": (snap / "config.yml").stat().st_size}
+    if env_path.is_file():
+        shutil.copy2(env_path, snap / ".env")
+        files_meta["env"] = {"backed_up": True, "filename": ".env", "size_bytes": (snap / ".env").stat().st_size}
+    manifest = {
+        "snapshot_id": snap.name,
+        "snapshot_dir": str(snap),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "reason": "install",
+        "files": files_meta,
+    }
+    (snap / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+except Exception:
+    shutil.rmtree(snap, ignore_errors=True)
+    raise
+print(str(snap))
+'@
+        $snapOut = $inlineBackupPy | & $pyExe - $TargetDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Pre-install SQLite/config backup failed (exit $LASTEXITCODE)."
+        }
+        $script:PreInstallBackupDir = ($snapOut | Select-Object -Last 1).Trim()
+    } elseif (-not (Test-Path $dbFile)) {
+        $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
+        $snapDir = Join-Path $TargetDir "data\backups\pre-install-$stamp"
+        New-Item -ItemType Directory -Path $snapDir -Force | Out-Null
+        if (Test-Path $cfgFile) { Copy-Item $cfgFile (Join-Path $snapDir "config.yml") -Force }
+        if (Test-Path $envFile) { Copy-Item $envFile (Join-Path $snapDir ".env") -Force }
+        $script:PreInstallBackupDir = $snapDir
+    } else {
+        throw "Existing database found at '$dbFile' but no Python runtime is available to perform a safe WAL backup. Aborting."
+    }
+
+    if ($script:PreInstallBackupDir -and (Test-Path $script:PreInstallBackupDir)) {
+        Write-Host "[+] Pre-install backup created: $($script:PreInstallBackupDir)" -ForegroundColor Green
+        $script:InstallRestoreArmed = $true
+    }
+}
+
+function Restore-InstallBackup {
+    param([string]$TargetDir)
+    if (-not $script:InstallRestoreArmed -or -not $script:PreInstallBackupDir -or -not (Test-Path $script:PreInstallBackupDir)) {
+        return
+    }
+    $script:InstallRestoreArmed = $false
+    Write-Host ""
+    Write-Host "[*] Failsafe: restoring database and configuration from $($script:PreInstallBackupDir)..." -ForegroundColor Yellow
+
+    $pyExe = Resolve-PythonForBackup -TargetDir $TargetDir
+    $dbBackupModule = Join-Path $TargetDir "app\db_backup.py"
+    if ($pyExe -and (Test-Path $dbBackupModule)) {
+        $prevPyPath = $env:PYTHONPATH
+        try {
+            $env:PYTHONPATH = $TargetDir
+            & $pyExe -m app.db_backup restore $script:PreInstallBackupDir --install-dir $TargetDir
+            if ($LASTEXITCODE -eq 0) { return }
+        } finally {
+            $env:PYTHONPATH = $prevPyPath
+        }
+    }
+
+    $snapDb = Join-Path $script:PreInstallBackupDir "scanscribe.db"
+    if (Test-Path $snapDb) {
+        $dataDir = Join-Path $TargetDir "data"
+        New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+        $liveDb = Join-Path $dataDir "scanscribe.db"
+        foreach ($suffix in @("-wal", "-shm", "-journal")) {
+            $sidecar = "$liveDb$suffix"
+            if (Test-Path $sidecar) { Remove-Item -Path $sidecar -Force -ErrorAction SilentlyContinue }
+        }
+        Copy-Item -Path $snapDb -Destination $liveDb -Force
+    }
+    $snapCfg = Join-Path $script:PreInstallBackupDir "config.yml"
+    if (Test-Path $snapCfg) {
+        Copy-Item -Path $snapCfg -Destination (Join-Path $TargetDir "config.yml") -Force
+    }
+    $snapEnv = Join-Path $script:PreInstallBackupDir ".env"
+    if (Test-Path $snapEnv) {
+        Copy-Item -Path $snapEnv -Destination (Join-Path $TargetDir ".env") -Force
+    }
+    Write-Host "[+] Failsafe restore completed from $($script:PreInstallBackupDir)" -ForegroundColor Green
+}
+
+try {
+    Backup-ExistingInstall -TargetDir $InstallDir
+} catch {
+    Write-Host "[X] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+try {
 # 2. Source Code Setup
 Write-Host "[1/7] Preparing application code..." -ForegroundColor Green
 $currentScriptDir = if ($PSScriptRoot) { 
@@ -291,7 +512,7 @@ if ($currentScriptDir -and (Test-Path (Join-Path $currentScriptDir "app\main.py"
         if (-not (Test-Path $InstallDir)) {
             New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
         }
-        Copy-Item -Path "$currentScriptDir\*" -Destination $InstallDir -Recurse -Force -Exclude ".venv", "data", "logs"
+        Copy-Item -Path "$currentScriptDir\*" -Destination $InstallDir -Recurse -Force -Exclude ".venv", "data", "logs", ".env", "config.yml", "models", "audio_storage"
     }
 } else {
     # Installing via one-liner from remote
@@ -301,10 +522,12 @@ if ($currentScriptDir -and (Test-Path (Join-Path $currentScriptDir "app\main.py"
             $hasExistingFiles = (Test-Path $InstallDir) -and (Get-ChildItem -Path $InstallDir -Force | Select-Object -First 1)
             if (-not $hasExistingFiles) {
                 git clone -b $Branch https://github.com/xxbubziexx/scanscribe.git $InstallDir
+                if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit $LASTEXITCODE)." }
             } else {
                 $tempClone = Join-Path $env:TEMP "scanscribe-clone-$([System.Guid]::NewGuid().ToString().Substring(0,8))"
                 git clone -b $Branch https://github.com/xxbubziexx/scanscribe.git $tempClone
-                Copy-Item -Path "$tempClone\*" -Destination $InstallDir -Recurse -Force
+                if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit $LASTEXITCODE)." }
+                Copy-Item -Path "$tempClone\*" -Destination $InstallDir -Recurse -Force -Exclude ".venv", "data", "logs", ".env", "config.yml", "models", "audio_storage"
                 if (Test-Path "$tempClone\.git") {
                     Copy-Item -Path "$tempClone\.git" -Destination $InstallDir -Recurse -Force
                 }
@@ -314,6 +537,7 @@ if ($currentScriptDir -and (Test-Path (Join-Path $currentScriptDir "app\main.py"
             Write-Host "    Existing install found. Pulling updates..."
             Set-Location $InstallDir
             git pull
+            if ($LASTEXITCODE -ne 0) { throw "git pull failed (exit $LASTEXITCODE)." }
         }
     } else {
         # Fallback to ZIP download
@@ -324,7 +548,7 @@ if ($currentScriptDir -and (Test-Path (Join-Path $currentScriptDir "app\main.py"
         Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
         $extractedRoot = Get-ChildItem -Path $extractPath -Directory | Select-Object -First 1
         if ($extractedRoot) {
-            Copy-Item -Path "$($extractedRoot.FullName)\*" -Destination $InstallDir -Recurse -Force
+            Copy-Item -Path "$($extractedRoot.FullName)\*" -Destination $InstallDir -Recurse -Force -Exclude ".venv", "data", "logs", ".env", "config.yml", "models", "audio_storage"
         }
         Remove-Item -Path $zipPath, $extractPath -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -384,14 +608,22 @@ if ($DeployMethod -eq "docker") {
         Copy-Item (Join-Path $InstallDir "docker\docker-compose.cpu.example") (Join-Path $InstallDir "docker-compose.yml") -Force
     }
 
-    # Generate SECRET_KEY
-    $secretKey = -join ((1..32) | ForEach-Object { "{0:x2}" -f (Get-Random -Minimum 0 -Maximum 256) })
+    # Generate SECRET_KEY (preserve existing key if re-installing)
+    if ($script:ExistingSecretKey) {
+        $secretKey = $script:ExistingSecretKey
+    } else {
+        $secretBytes = New-Object byte[] 32
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $rng.GetBytes($secretBytes)
+        $secretKey = -join ($secretBytes | ForEach-Object { "{0:x2}" -f $_ })
+    }
+    $dockerOpenRouterKey = if ($OpenRouterApiKey) { $OpenRouterApiKey } else { $script:ExistingOpenRouterKey }
 
     # Create .env
     $envContent = @"
 SECRET_KEY=$secretKey
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
-OPENROUTER_API_KEY=$OpenRouterApiKey
+OPENROUTER_API_KEY=$dockerOpenRouterKey
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=google/gemini-2.5-flash
 INGEST_DIR=/app/ingest
@@ -419,6 +651,9 @@ CONFIG_PATH=/app/config.yml
     Write-Host "[*] Building and starting ScanScribe Docker stack..." -ForegroundColor Green
     Set-Location $InstallDir
     docker compose up -d --build
+    if ($LASTEXITCODE -ne 0) { throw "docker compose up failed (exit $LASTEXITCODE)." }
+
+    $script:InstallRestoreArmed = $false
 
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
@@ -632,12 +867,17 @@ except Exception as e:
 
 # 8. Generate .env and config.yml
 Write-Host "[7/7] Generating station configuration and secrets..." -ForegroundColor Green
-$secretBytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($secretBytes)
-$secretKey = -join ($secretBytes | ForEach-Object { "{0:x2}" -f $_ })
+if ($script:ExistingSecretKey) {
+    $secretKey = $script:ExistingSecretKey
+} else {
+    $secretBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($secretBytes)
+    $secretKey = -join ($secretBytes | ForEach-Object { "{0:x2}" -f $_ })
+}
 
-$openRouterEnvLine = if ($OpenRouterApiKey) { "OPENROUTER_API_KEY=$OpenRouterApiKey`n" } else { "" }
+$effectiveOpenRouterKey = if ($OpenRouterApiKey) { $OpenRouterApiKey } else { $script:ExistingOpenRouterKey }
+$openRouterEnvLine = if ($effectiveOpenRouterKey) { "OPENROUTER_API_KEY=$effectiveOpenRouterKey`n" } else { "" }
 
 $envContent = @"
 SECRET_KEY=$secretKey
@@ -701,6 +941,13 @@ with open(config_file, 'w', encoding='utf-8') as f:
     yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
 "@
 & $venvPython -c $configTunerScript
+if ($LASTEXITCODE -ne 0) { throw "Configuration generation failed (exit $LASTEXITCODE)." }
+$script:InstallRestoreArmed = $false
+} catch {
+    Write-Host "[X] Installation/update failed: $($_.Exception.Message)" -ForegroundColor Red
+    Restore-InstallBackup -TargetDir $InstallDir
+    exit 1
+}
 
 # Add bin to User PATH
 $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")

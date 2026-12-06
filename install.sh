@@ -216,12 +216,235 @@ else
   [ -z "$INGEST_DIR" ] && INGEST_DIR="$INSTALL_DIR/ingest"
 fi
 
+PRE_INSTALL_BACKUP_DIR=""
+INSTALL_RESTORE_ARMED="false"
+EXISTING_SECRET_KEY=""
+EXISTING_OPENROUTER_KEY=""
+
+read_existing_env_keys() {
+  local env_file="$INSTALL_DIR/.env"
+  [ -f "$env_file" ] || return 0
+  local line k v
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%$'\r'}"
+    case "$line" in
+      \#*|"") continue ;;
+      *=*)
+        k="${line%%=*}"
+        v="${line#*=}"
+        v="${v#\"}"
+        v="${v%\"}"
+        v="${v#\'}"
+        v="${v%\'}"
+        if [ "$k" = "SECRET_KEY" ] && [ -n "$v" ] && [ "$v" != "changeme-generate-secret-key" ]; then
+          EXISTING_SECRET_KEY="$v"
+        elif [ "$k" = "OPENROUTER_API_KEY" ] && [ -n "$v" ]; then
+          EXISTING_OPENROUTER_KEY="$v"
+        fi
+        ;;
+    esac
+  done < "$env_file"
+}
+
+restore_install_backup() {
+  if [ "$INSTALL_RESTORE_ARMED" != "true" ] || [ -z "$PRE_INSTALL_BACKUP_DIR" ] || [ ! -d "$PRE_INSTALL_BACKUP_DIR" ]; then
+    return 0
+  fi
+  INSTALL_RESTORE_ARMED="false"
+  echo "" >&2
+  echo "[*] Failsafe: restoring database and configuration from $PRE_INSTALL_BACKUP_DIR..." >&2
+
+  local py_bin=""
+  if [ -x "$INSTALL_DIR/.venv/bin/python" ]; then
+    py_bin="$INSTALL_DIR/.venv/bin/python"
+  elif command -v python3 &>/dev/null; then
+    py_bin="python3"
+  fi
+
+  if [ -n "$py_bin" ] && [ -f "$INSTALL_DIR/app/db_backup.py" ]; then
+    if PYTHONPATH="$INSTALL_DIR" "$py_bin" -m app.db_backup restore "$PRE_INSTALL_BACKUP_DIR" --install-dir "$INSTALL_DIR"; then
+      return 0
+    fi
+  fi
+
+  if [ -f "$PRE_INSTALL_BACKUP_DIR/scanscribe.db" ]; then
+    mkdir -p "$INSTALL_DIR/data"
+    rm -f "$INSTALL_DIR/data/scanscribe.db-wal" "$INSTALL_DIR/data/scanscribe.db-shm" "$INSTALL_DIR/data/scanscribe.db-journal"
+    cp -f "$PRE_INSTALL_BACKUP_DIR/scanscribe.db" "$INSTALL_DIR/data/scanscribe.db"
+  fi
+  if [ -f "$PRE_INSTALL_BACKUP_DIR/config.yml" ]; then
+    cp -f "$PRE_INSTALL_BACKUP_DIR/config.yml" "$INSTALL_DIR/config.yml"
+  fi
+  if [ -f "$PRE_INSTALL_BACKUP_DIR/.env" ]; then
+    cp -f "$PRE_INSTALL_BACKUP_DIR/.env" "$INSTALL_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env" || true
+  fi
+  echo "[✓] Failsafe restore completed from $PRE_INSTALL_BACKUP_DIR" >&2
+}
+
+on_install_error() {
+  local line_no="${1:-unknown}"
+  echo "[X] Installer failed at line $line_no." >&2
+  restore_install_backup
+  exit 1
+}
+
+backup_existing_install() {
+  local db_file="$INSTALL_DIR/data/scanscribe.db"
+  local cfg_file="$INSTALL_DIR/config.yml"
+  local env_file="$INSTALL_DIR/.env"
+
+  if [ ! -f "$db_file" ] && [ ! -f "$cfg_file" ] && [ ! -f "$env_file" ]; then
+    return 0
+  fi
+
+  read_existing_env_keys
+  echo "[*] Existing ScanScribe data/config detected; creating pre-install backup..."
+
+  local py_bin=""
+  if [ -x "$INSTALL_DIR/.venv/bin/python" ]; then
+    py_bin="$INSTALL_DIR/.venv/bin/python"
+  elif command -v python3 &>/dev/null; then
+    py_bin="python3"
+  fi
+
+  if [ -n "$py_bin" ] && [ -f "$INSTALL_DIR/app/db_backup.py" ]; then
+    local manifest_json=""
+    if manifest_json=$(PYTHONPATH="$INSTALL_DIR" "$py_bin" -m app.db_backup backup --reason install --install-dir "$INSTALL_DIR" --json); then
+      PRE_INSTALL_BACKUP_DIR=$("$py_bin" -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("snapshot_dir","") if d else "")' <<< "$manifest_json")
+    else
+      echo "[X] Pre-install backup failed; aborting without modifying installation." >&2
+      exit 1
+    fi
+  elif [ -n "$py_bin" ]; then
+    PRE_INSTALL_BACKUP_DIR=$("$py_bin" - "$INSTALL_DIR" <<'PYEOF'
+import json, os, shutil, sqlite3, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+db_path = root / "data" / "scanscribe.db"
+cfg_path = root / "config.yml"
+env_path = root / ".env"
+backup_root = root / "data" / "backups"
+backup_root.mkdir(parents=True, exist_ok=True)
+
+total = 0
+for p in (db_path, Path(f"{db_path}-wal"), cfg_path, env_path):
+    if p.is_file():
+        total += p.stat().st_size
+if shutil.disk_usage(backup_root).free < int(total * 1.25) + 10 * 1024 * 1024:
+    print("Insufficient disk space for pre-install backup", file=sys.stderr)
+    sys.exit(1)
+
+stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+snap = backup_root / f"pre-install-{stamp}"
+idx = 2
+while snap.exists():
+    snap = backup_root / f"pre-install-{stamp}-{idx}"
+    idx += 1
+snap.mkdir(parents=True, exist_ok=False)
+os.chmod(snap, 0o700)
+
+files_meta = {"db": {"backed_up": False}, "config": {"backed_up": False}, "env": {"backed_up": False}}
+try:
+    if db_path.is_file():
+        tmp = snap / "scanscribe.db.tmp"
+        final = snap / "scanscribe.db"
+        src = sqlite3.connect(str(db_path), timeout=15.0)
+        dst = sqlite3.connect(str(tmp), timeout=15.0)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        chk = sqlite3.connect(str(tmp), timeout=15.0)
+        try:
+            rows = chk.execute("PRAGMA quick_check;").fetchall()
+        finally:
+            chk.close()
+        if rows != [("ok",)]:
+            raise RuntimeError(f"PRAGMA quick_check failed: {rows}")
+        os.replace(tmp, final)
+        files_meta["db"] = {"backed_up": True, "filename": "scanscribe.db", "size_bytes": final.stat().st_size, "quick_check": "ok"}
+    if cfg_path.is_file():
+        shutil.copy2(cfg_path, snap / "config.yml")
+        files_meta["config"] = {"backed_up": True, "filename": "config.yml", "size_bytes": (snap / "config.yml").stat().st_size}
+    if env_path.is_file():
+        shutil.copy2(env_path, snap / ".env")
+        os.chmod(snap / ".env", 0o600)
+        files_meta["env"] = {"backed_up": True, "filename": ".env", "size_bytes": (snap / ".env").stat().st_size}
+    manifest = {
+        "snapshot_id": snap.name,
+        "snapshot_dir": str(snap),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "reason": "install",
+        "files": files_meta,
+    }
+    (snap / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+except Exception:
+    shutil.rmtree(snap, ignore_errors=True)
+    raise
+print(str(snap))
+PYEOF
+)
+  elif command -v sqlite3 &>/dev/null || [ ! -f "$db_file" ]; then
+    local stamp
+    stamp=$(date -u +%Y%m%d-%H%M%S)
+    PRE_INSTALL_BACKUP_DIR="$INSTALL_DIR/data/backups/pre-install-$stamp"
+    mkdir -p "$PRE_INSTALL_BACKUP_DIR"
+    chmod 700 "$PRE_INSTALL_BACKUP_DIR" || true
+    if [ -f "$db_file" ]; then
+      sqlite3 "$db_file" ".backup '$PRE_INSTALL_BACKUP_DIR/scanscribe.db'"
+      local qc
+      qc=$(sqlite3 "$PRE_INSTALL_BACKUP_DIR/scanscribe.db" "PRAGMA quick_check;")
+      if [ "$qc" != "ok" ]; then
+        rm -rf "$PRE_INSTALL_BACKUP_DIR"
+        echo "[X] SQLite backup integrity check failed ($qc); aborting." >&2
+        exit 1
+      fi
+    fi
+    [ -f "$cfg_file" ] && cp -p "$cfg_file" "$PRE_INSTALL_BACKUP_DIR/config.yml"
+    if [ -f "$env_file" ]; then
+      cp -p "$env_file" "$PRE_INSTALL_BACKUP_DIR/.env"
+      chmod 600 "$PRE_INSTALL_BACKUP_DIR/.env" || true
+    fi
+    cat <<MANIFEST_EOF > "$PRE_INSTALL_BACKUP_DIR/manifest.json"
+{
+  "snapshot_id": "$(basename "$PRE_INSTALL_BACKUP_DIR")",
+  "snapshot_dir": "$PRE_INSTALL_BACKUP_DIR",
+  "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "reason": "install"
+}
+MANIFEST_EOF
+  else
+    echo "[X] Existing database found at $db_file but neither python3 nor sqlite3 CLI is available for a safe WAL backup." >&2
+    exit 1
+  fi
+
+  if [ -n "$PRE_INSTALL_BACKUP_DIR" ] && [ -d "$PRE_INSTALL_BACKUP_DIR" ]; then
+    echo "[✓] Pre-install backup created: $PRE_INSTALL_BACKUP_DIR"
+    INSTALL_RESTORE_ARMED="true"
+    trap 'on_install_error $LINENO' ERR
+  fi
+}
+
+backup_existing_install
+
 # 2. Source Code Setup
 echo "[1/7] Fetching application code..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/app/main.py" ] && [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
   mkdir -p "$INSTALL_DIR"
-  cp -r "$SCRIPT_DIR"/* "$INSTALL_DIR/"
+  for item in "$SCRIPT_DIR"/*; do
+    base_item="$(basename "$item")"
+    case "$base_item" in
+      .venv|data|logs|models|audio_storage|.env|config.yml)
+        continue
+        ;;
+    esac
+    cp -r "$item" "$INSTALL_DIR/"
+  done
 elif [ ! -f "$INSTALL_DIR/app/main.py" ]; then
   if command -v git &>/dev/null; then
     if [ ! -d "$INSTALL_DIR" ] || [ -z "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]; then
@@ -285,8 +508,15 @@ if [ "$DEPLOY_METHOD" = "docker" ]; then
     cp "$INSTALL_DIR/docker/docker-compose.cpu.example" "$INSTALL_DIR/docker-compose.yml"
   fi
 
-  # Generate SECRET_KEY
-  SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))" 2>/dev/null || od -vN 32 -An -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' || echo "scanscribe-secret-$(date +%s)")
+  # Generate SECRET_KEY (preserve existing key if re-installing)
+  if [ -n "$EXISTING_SECRET_KEY" ]; then
+    SECRET_KEY="$EXISTING_SECRET_KEY"
+  else
+    SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))" 2>/dev/null || od -vN 32 -An -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' || echo "scanscribe-secret-$(date +%s)")
+  fi
+  if [ -z "$OPENROUTER_API_KEY" ] && [ -n "$EXISTING_OPENROUTER_KEY" ]; then
+    OPENROUTER_API_KEY="$EXISTING_OPENROUTER_KEY"
+  fi
 
   # Create .env
   cat <<EOF > "$INSTALL_DIR/.env"
@@ -318,6 +548,9 @@ EOF
   # Build and start container stack
   echo "[*] Building and starting ScanScribe Docker stack..."
   $DOCKER_COMPOSE_CMD up -d --build
+
+  INSTALL_RESTORE_ARMED="false"
+  trap - ERR
 
   echo ""
   echo "============================================================"
@@ -448,7 +681,14 @@ fi
 
 # 8. Configuration & Secrets
 echo "[7/7] Generating station configuration and secrets..."
-SECRET_KEY="$("$VENV_PY" -c "import secrets; print(secrets.token_hex(32))")"
+if [ -n "$EXISTING_SECRET_KEY" ]; then
+  SECRET_KEY="$EXISTING_SECRET_KEY"
+else
+  SECRET_KEY="$("$VENV_PY" -c "import secrets; print(secrets.token_hex(32))")"
+fi
+if [ -z "$OPENROUTER_API_KEY" ] && [ -n "$EXISTING_OPENROUTER_KEY" ]; then
+  OPENROUTER_API_KEY="$EXISTING_OPENROUTER_KEY"
+fi
 cat <<EOF > "$INSTALL_DIR/.env"
 SECRET_KEY=$SECRET_KEY
 PORT=$PORT
@@ -524,6 +764,9 @@ echo "============================================================"
 echo "               Installation Complete!                       "
 echo "============================================================"
 echo ""
+
+INSTALL_RESTORE_ARMED="false"
+trap - ERR
 
 # Autostart: install a system unit when asked for, otherwise start manually.
 # This used to always spawn a detached process and never create a unit, so the installer

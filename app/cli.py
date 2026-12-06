@@ -241,8 +241,28 @@ def _add_lifecycle_commands(sub: argparse._SubParsersAction) -> None:
     p_update.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts and auto-restart if running")
     p_update.add_argument("--restart", action="store_true", help="Automatically restart background service after updating")
     p_update.add_argument("--force", action="store_true", help="Re-sync dependencies and migrations even if already up to date")
+    p_update.add_argument("--no-backup", action="store_true", help="Skip pre-update database and config backup")
+    p_update.add_argument("--keep-backups", type=int, default=5, help="Number of pre-update backup snapshots to keep (default: 5)")
     p_update.add_argument("--port", type=int, default=sc.DEFAULT_PORT, help="Port to target (default: 8000)")
     p_update.set_defaults(func=sc.cmd_update)
+
+    p_backup = sub.add_parser("backup", help="Create a verified backup of scanscribe.db, config.yml, and .env")
+    p_backup.add_argument("--reason", type=str, default="manual", help="Label for backup directory name (default: manual)")
+    p_backup.add_argument("--keep", type=int, default=5, help="Number of backup snapshots to retain (default: 5)")
+    p_backup.set_defaults(func=sc.cmd_backup)
+
+    p_backups = sub.add_parser("backups", help="List available database and configuration backup snapshots")
+    p_backups.set_defaults(func=sc.cmd_backups)
+
+    p_restore = sub.add_parser("restore", help="Restore scanscribe.db and/or config files from a backup snapshot")
+    p_restore.add_argument("snapshot", nargs="?", default=None, help="Snapshot ID or directory path")
+    p_restore.add_argument("--latest", action="store_true", help="Restore the newest available backup snapshot")
+    restore_mode = p_restore.add_mutually_exclusive_group()
+    restore_mode.add_argument("--db-only", action="store_true", help="Restore scanscribe.db only")
+    restore_mode.add_argument("--config-only", action="store_true", help="Restore config.yml and .env only")
+    p_restore.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
+    p_restore.add_argument("--port", type=int, default=sc.DEFAULT_PORT, help="Port to check for running instance (default: 8000)")
+    p_restore.set_defaults(func=sc.cmd_restore)
 
     p_logs = sub.add_parser("logs", help="View or stream live logs")
     p_logs.add_argument("-n", "--lines", type=int, default=50, help="Previous lines to show (default: 50)")

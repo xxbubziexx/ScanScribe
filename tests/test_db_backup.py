@@ -1,0 +1,357 @@
+"""Unit and integration tests for app.db_backup (SQLite WAL backup, config backup, failsafe restore)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sqlite3
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from app import db_backup
+
+
+def _init_wal_db(db_path: Path, rows: list[str]) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);")
+    for text in rows:
+        conn.execute("INSERT INTO notes (body) VALUES (?);", (text,))
+    conn.commit()
+    conn.close()
+
+
+def _read_notes(db_path: Path) -> list[str]:
+    conn = sqlite3.connect(str(db_path))
+    try:
+        return [row[0] for row in conn.execute("SELECT body FROM notes ORDER BY id ASC;").fetchall()]
+    finally:
+        conn.close()
+
+
+def test_create_backup_captures_wal_frames_and_config_files(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    env_path = tmp_path / ".env"
+    cfg_path.write_text("model:\n  name: test-model\n", encoding="utf-8")
+    env_path.write_text("SECRET_KEY=supersecret\nOPENROUTER_API_KEY=or-123\n", encoding="utf-8")
+
+    # Keep a second connection open with WAL mode and write uncommitted-to-main-db WAL frames
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA wal_autocheckpoint=0;")
+    conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);")
+    conn.execute("INSERT INTO notes (body) VALUES ('committed-in-wal');")
+    conn.commit()
+
+    # Open a read transaction on another connection so checkpoint cannot fold WAL into main db
+    reader = sqlite3.connect(str(db_path))
+    reader.execute("SELECT COUNT(*) FROM notes;").fetchall()
+    conn.execute("INSERT INTO notes (body) VALUES ('second-wal-frame');")
+    conn.commit()
+
+    try:
+        manifest = db_backup.create_backup(
+            reason="update",
+            base_dir=tmp_path,
+            db_path=db_path,
+            config_path=cfg_path,
+            env_path=env_path,
+            git_sha="abcdef1234567",
+            git_branch="main",
+            min_free_buffer_bytes=0,
+        )
+    finally:
+        reader.close()
+        conn.close()
+
+    assert manifest is not None
+    snap_dir = Path(manifest["snapshot_dir"])
+    assert (snap_dir / "scanscribe.db").is_file()
+    assert (snap_dir / "config.yml").read_text(encoding="utf-8") == "model:\n  name: test-model\n"
+    assert (snap_dir / ".env").read_text(encoding="utf-8") == "SECRET_KEY=supersecret\nOPENROUTER_API_KEY=or-123\n"
+    assert manifest["files"]["db"]["quick_check"] == "ok"
+    assert manifest["files"]["config"]["backed_up"] is True
+    assert manifest["files"]["env"]["backed_up"] is True
+
+    # Copy backed-up DB alone to a fresh location (no WAL file) and verify all WAL frames are present
+    isolated_db = tmp_path / "isolated.db"
+    isolated_db.write_bytes((snap_dir / "scanscribe.db").read_bytes())
+    assert _read_notes(isolated_db) == ["committed-in-wal", "second-wal-frame"]
+
+
+def test_create_backup_returns_none_on_fresh_install(tmp_path: Path):
+    res = db_backup.create_backup(
+        reason="install",
+        base_dir=tmp_path,
+        min_free_buffer_bytes=0,
+    )
+    assert res is None
+    assert not (tmp_path / "data" / "backups").exists()
+
+
+def test_create_backup_aborts_on_insufficient_disk_space(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    _init_wal_db(db_path, ["row1"])
+
+    tiny_usage = SimpleNamespace(total=100_000, used=99_900, free=100)
+    with patch("shutil.disk_usage", return_value=tiny_usage):
+        with pytest.raises(db_backup.InsufficientDiskSpaceError):
+            db_backup.create_backup(base_dir=tmp_path, db_path=db_path)
+
+    backups_dir = tmp_path / "data" / "backups"
+    assert list(backups_dir.iterdir()) == []
+
+
+def test_create_backup_cleans_up_on_corrupt_source_db(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.write_bytes(b"not a valid sqlite database payload at all")
+
+    with pytest.raises(db_backup.BackupError):
+        db_backup.create_backup(base_dir=tmp_path, db_path=db_path, min_free_buffer_bytes=0)
+
+    backups_dir = tmp_path / "data" / "backups"
+    assert list(backups_dir.iterdir()) == []
+
+
+def test_prune_backups_keeps_newest_n_and_ignores_unrelated_dirs(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    _init_wal_db(db_path, ["seed"])
+    backup_root = db_path.parent / "backups"
+    unrelated = backup_root / "manual-notes"
+    unrelated.mkdir(parents=True, exist_ok=True)
+    (unrelated / "keep.txt").write_text("do not delete", encoding="utf-8")
+
+    created_ids: list[str] = []
+    for idx in range(4):
+        m = db_backup.create_backup(
+            reason=f"step{idx}",
+            base_dir=tmp_path,
+            db_path=db_path,
+            backup_root=backup_root,
+            keep=2,
+            min_free_buffer_bytes=0,
+        )
+        assert m is not None
+        created_ids.append(m["snapshot_id"])
+
+    remaining = db_backup.list_backups(backup_root=backup_root, base_dir=tmp_path)
+    assert len(remaining) == 2
+    assert {item["snapshot_id"] for item in remaining} == set(created_ids[-2:])
+    assert (unrelated / "keep.txt").is_file()
+
+
+def test_restore_removes_stale_wal_sidecars_and_restores_config(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    env_path = tmp_path / ".env"
+    _init_wal_db(db_path, ["original-row"])
+    cfg_path.write_text("model:\n  name: original\n", encoding="utf-8")
+    env_path.write_text("SECRET_KEY=orig\n", encoding="utf-8")
+
+    manifest = db_backup.create_backup(
+        reason="update",
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+        env_path=env_path,
+        min_free_buffer_bytes=0,
+    )
+    assert manifest is not None
+
+    # Mutate live DB and capture real WAL/SHM sidecar bytes before closing, then leave them
+    # behind as stale sidecars (simulating an unclean shutdown) to verify restore removes them.
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA wal_autocheckpoint=0;")
+    conn.execute("INSERT INTO notes (body) VALUES ('bad-post-update-row');")
+    conn.commit()
+    wal_path = Path(f"{db_path}-wal")
+    shm_path = Path(f"{db_path}-shm")
+    stale_wal_bytes = wal_path.read_bytes()
+    stale_shm_bytes = shm_path.read_bytes() if shm_path.is_file() else b""
+    conn.close()
+
+    wal_path.write_bytes(stale_wal_bytes)
+    if stale_shm_bytes:
+        shm_path.write_bytes(stale_shm_bytes)
+    assert wal_path.exists()
+
+    cfg_path.write_text("model:\n  name: broken\n", encoding="utf-8")
+    env_path.write_text("SECRET_KEY=broken\n", encoding="utf-8")
+
+    res = db_backup.restore_backup(
+        snapshot=manifest["snapshot_id"],
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+        env_path=env_path,
+    )
+
+    assert set(res["restored_files"]) == {"scanscribe.db", "config.yml", ".env"}
+    assert not Path(f"{db_path}-wal").exists()
+    assert not Path(f"{db_path}-shm").exists()
+    assert _read_notes(db_path) == ["original-row"]
+    assert cfg_path.read_text(encoding="utf-8") == "model:\n  name: original\n"
+    assert env_path.read_text(encoding="utf-8") == "SECRET_KEY=orig\n"
+
+
+def test_restore_rejects_corrupted_backup_before_touching_live_files(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    _init_wal_db(db_path, ["live-intact"])
+    cfg_path.write_text("live: true\n", encoding="utf-8")
+
+    manifest = db_backup.create_backup(
+        reason="update",
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+        min_free_buffer_bytes=0,
+    )
+    assert manifest is not None
+    snap_dir = Path(manifest["snapshot_dir"])
+    (snap_dir / "scanscribe.db").write_bytes(b"corrupted-snapshot-bytes")
+
+    with pytest.raises(db_backup.RestoreError):
+        db_backup.restore_backup(
+            snapshot=snap_dir,
+            base_dir=tmp_path,
+            db_path=db_path,
+            config_path=cfg_path,
+        )
+
+    assert _read_notes(db_path) == ["live-intact"]
+    assert cfg_path.read_text(encoding="utf-8") == "live: true\n"
+
+
+def test_restore_supports_db_only_and_config_only(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    _init_wal_db(db_path, ["v1"])
+    cfg_path.write_text("version: 1\n", encoding="utf-8")
+
+    manifest = db_backup.create_backup(
+        reason="manual",
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+        min_free_buffer_bytes=0,
+    )
+    assert manifest is not None
+
+    _init_wal_db(db_path, ["v2"])
+    cfg_path.write_text("version: 2\n", encoding="utf-8")
+
+    db_backup.restore_backup(
+        latest=True,
+        restore_db=True,
+        restore_config=False,
+        restore_env=False,
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+    )
+    assert _read_notes(db_path) == ["v1"]
+    assert cfg_path.read_text(encoding="utf-8") == "version: 2\n"
+
+    db_backup.restore_backup(
+        latest=True,
+        restore_db=False,
+        restore_config=True,
+        restore_env=False,
+        base_dir=tmp_path,
+        db_path=db_path,
+        config_path=cfg_path,
+    )
+    assert cfg_path.read_text(encoding="utf-8") == "version: 1\n"
+
+
+def test_resolve_install_paths_remaps_docker_app_paths_on_host(tmp_path: Path):
+    (tmp_path / ".env").write_text(
+        "DB_PATH=/app/data/scanscribe.db\nCONFIG_PATH=/app/config.yml\n",
+        encoding="utf-8",
+    )
+    paths = db_backup.resolve_install_paths(tmp_path)
+    assert paths["db_path"] == (tmp_path / "data" / "scanscribe.db").resolve()
+    assert paths["config_path"] == (tmp_path / "config.yml").resolve()
+
+
+def test_get_db_migration_state_classifications(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parent.parent
+    heads = db_backup._get_head_revisions(repo_root)
+    assert heads
+
+    # 1. Non-existent DB -> no_db
+    db_path = tmp_path / "scanscribe.db"
+    assert db_backup.get_db_migration_state(db_path, repo_root)["state"] == "no_db"
+
+    # 2. Existing tables without alembic_version -> unstamped_legacy
+    _init_wal_db(db_path, ["legacy"])
+    assert db_backup.get_db_migration_state(db_path, repo_root)["state"] == "unstamped_legacy"
+
+    # 3. Stamped with older revision -> pending
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);")
+    conn.execute("INSERT INTO alembic_version (version_num) VALUES ('a95e5b291054');")
+    conn.commit()
+    conn.close()
+    if heads != ["a95e5b291054"]:
+        assert db_backup.get_db_migration_state(db_path, repo_root)["state"] == "pending"
+
+    # 4. Stamped with head revision -> up_to_date
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("DELETE FROM alembic_version;")
+    for h in heads:
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES (?);", (h,))
+    conn.commit()
+    conn.close()
+    assert db_backup.get_db_migration_state(db_path, repo_root)["state"] == "up_to_date"
+
+
+def test_run_safe_migration_skips_unstamped_legacy_without_backup(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    _init_wal_db(db_path, ["legacy-row"])
+
+    with patch.object(db_backup, "_get_head_revisions", return_value=["rev_head"]), \
+         patch("subprocess.run") as mock_run:
+        rc = db_backup.run_safe_migration(base_dir=tmp_path, db_path=db_path)
+
+    assert rc == 0
+    mock_run.assert_not_called()
+    assert not (tmp_path / "data" / "backups").exists()
+
+
+def test_run_safe_migration_backs_up_pending_and_auto_restores_on_failure(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    _init_wal_db(db_path, ["before-migration"])
+    cfg_path.write_text("keep: true\n", encoding="utf-8")
+
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);")
+    conn.execute("INSERT INTO alembic_version (version_num) VALUES ('rev_old');")
+    conn.commit()
+    conn.close()
+
+    def failing_alembic(*args, **kwargs):
+        # Simulate partial migration mutation before failing
+        c = sqlite3.connect(str(db_path))
+        c.execute("INSERT INTO notes (body) VALUES ('half-migrated-junk');")
+        c.commit()
+        c.close()
+        return SimpleNamespace(returncode=1)
+
+    with patch.object(db_backup, "_get_head_revisions", return_value=["rev_new"]), \
+         patch("subprocess.run", side_effect=failing_alembic):
+        rc = db_backup.run_safe_migration(base_dir=tmp_path, db_path=db_path, config_path=cfg_path)
+
+    assert rc == 1
+    assert _read_notes(db_path) == ["before-migration"]
+    backups = db_backup.list_backups(base_dir=tmp_path, backup_root=db_path.parent / "backups")
+    assert len(backups) == 1

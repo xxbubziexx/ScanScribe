@@ -21,11 +21,9 @@ if [ ! -f /app/app/frontend/dist/index.html ]; then
     fi
 fi
 
-# Run database schema migrations automatically
-echo "[*] Checking and applying database migrations (alembic upgrade head)..."
-python -m alembic upgrade head || {
-    echo "[!] Warning: Alembic migration encountered an error or was skipped. Proceeding with application startup..."
-}
+# Run database schema migrations safely (backs up pending DBs and auto-restores on failure)
+echo "[*] Checking database migrations (with automatic pre-migration backup)..."
+python -m app.db_backup safe-migrate --reason pre-migration --install-dir /app
 
 echo "[✓] Environment initialization complete. Starting ScanScribe service..."
 echo "============================================================"
