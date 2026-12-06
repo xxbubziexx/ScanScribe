@@ -2,8 +2,8 @@ import { NavLink } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '@/context/AuthContext'
-
 import { useAdminCapability } from '@/hooks/useAdminCapability'
+import { NotificationBell } from './NotificationBell'
 
 interface NavItemDef {
   to: string
@@ -87,6 +87,7 @@ export function TopNav() {
         </nav>
 
         <div className="ss-top-user">
+          <NotificationBell />
           {user && (
             <span className="ss-top-user-text">
               {user.username}

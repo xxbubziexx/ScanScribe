@@ -1,5 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
+import { NotificationsProvider } from '@/context/NotificationsContext'
+import { StartupUpdateAlert } from './StartupUpdateAlert'
 import { TopNav } from './TopNav'
 
 export function AppLayout() {
@@ -21,11 +23,14 @@ export function AppLayout() {
   if (!token) return <Navigate to="/login" replace />
 
   return (
-    <div className="ss-app">
-      <TopNav />
-      <main className={`ss-app-main ${isFullBleed ? 'ss-app-main--fullbleed' : ''}`}>
-        <Outlet />
-      </main>
-    </div>
+    <NotificationsProvider>
+      <div className="ss-app">
+        <TopNav />
+        <StartupUpdateAlert />
+        <main className={`ss-app-main ${isFullBleed ? 'ss-app-main--fullbleed' : ''}`}>
+          <Outlet />
+        </main>
+      </div>
+    </NotificationsProvider>
   )
 }

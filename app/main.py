@@ -17,10 +17,13 @@ from .database import SessionLocal, init_db
 from .models.user import User
 from .bootstrap_admin import ensure_default_admin
 from .utils.limiter import limiter
-from .routes import auth_router, settings_router, logs_router, maintenance_router, watcher_router, upload_router, users_router, transcriptions_router, chat_router
+from .routes import auth_router, settings_router, logs_router, maintenance_router, watcher_router, upload_router, users_router, transcriptions_router, chat_router, notifications_router
 from .routes.insights import router as insights_router
 from .routes.events import router as events_router
 
+from .services.http_client import close_async_client
+from .services.task_manager import task_manager
+from .services.update_notifier import notifier_service
 from .services.watcher import get_watcher_service
 from .services.queue_processor import get_processor
 from .services.summaries_auto import start_auto_summary_worker, stop_auto_summary_worker
@@ -88,6 +91,11 @@ async def lifespan(app: FastAPI):
         await start_auto_summary_worker()
         logger.info("✅ Auto summaries worker configured")
 
+        task_manager.spawn(
+            notifier_service.check_github_release(force=False),
+            name="github-update-check",
+        )
+
         logger.info("🚀 ScanScribe is ready!")
     except Exception as e:
         logger.exception("Startup failed: %s", e)
@@ -98,8 +106,6 @@ async def lifespan(app: FastAPI):
     await queue_processor.stop()
     await watcher_service.stop()
     await stop_auto_summary_worker()
-    from .services.task_manager import task_manager
-    from .services.http_client import close_async_client
     await task_manager.drain(timeout_seconds=10.0)
     await close_async_client()
     logger.info("🛑 ScanScribe shutdown complete")
@@ -221,6 +227,7 @@ app.include_router(transcriptions_router)
 app.include_router(insights_router)
 app.include_router(chat_router)
 app.include_router(events_router)
+app.include_router(notifications_router)
 
 
 

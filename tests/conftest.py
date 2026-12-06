@@ -38,6 +38,7 @@ os.environ["OUTPUT_DIR"] = output_dir
 os.environ["LOG_DIR"] = log_dir
 os.environ["DB_PATH"] = db_path
 os.environ["SECRET_KEY"] = "test-secret-key-12345"
+os.environ.setdefault("SCANSCRIBE_DISABLE_UPDATE_CHECK", "1")
 
 try:
     from app.config import get_settings
