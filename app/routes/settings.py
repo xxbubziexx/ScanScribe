@@ -1,5 +1,7 @@
 """Settings routes."""
 import asyncio
+import csv
+import io
 import json
 import logging
 import os
@@ -10,7 +12,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -33,12 +35,15 @@ from ..services.metadata_engine import (
     build_config_response,
     build_ui_policy_response,
     extract_file_metadata,
+    extract_log_export_values,
+    get_export_csv_field_items,
     get_metadata_config,
     reset_metadata_config,
     save_metadata_config,
     test_metadata_payload,
 )
 from ..services.task_manager import task_manager
+from ..utils.audio_paths import is_saved, normalize_stored
 from .auth import get_current_active_user, get_current_admin_user
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -271,31 +276,137 @@ async def purge_audio_storage(
         raise HTTPException(status_code=500, detail=f"Failed to purge: {str(e)}")
 
 
-def _build_audio_zip(audio_dir: Path, zip_path: str) -> int:
+def _build_audio_zip_metadata_index(
+    db: Session,
+) -> Tuple[Dict[str, List[Any]], Dict[str, List[Any]], List[str]]:
+    """Build relative-path and unambiguous-basename metadata lookup maps for audio storage ZIPs."""
+    export_fields = get_export_csv_field_items(get_metadata_config(db))
+    export_keys = [f.key for f in export_fields]
+    logs = (
+        db.query(LogEntry)
+        .filter(LogEntry.is_deleted.is_not(True))
+        .order_by(LogEntry.id.asc())
+        .all()
+    )
+    by_rel: Dict[str, List[Any]] = {}
+    name_candidates: Dict[str, List[List[Any]]] = {}
+    for log in logs:
+        if not is_saved(log.audio_path):
+            continue
+        rel_posix = normalize_stored(log.audio_path)
+        if not rel_posix:
+            continue
+        row_vals: List[Any] = [
+            log.id,
+            log.timestamp.isoformat() if log.timestamp else "",
+            log.log_date or "",
+            log.talkgroup or "",
+            log.filename or "",
+            log.duration if log.duration is not None else "",
+            log.file_size if log.file_size is not None else "",
+            log.confidence if log.confidence is not None else "",
+            bool(log.is_reviewed),
+            log.transcript or "",
+            log.corrected_transcript or "",
+        ] + extract_log_export_values(log, export_fields)
+        by_rel[rel_posix] = row_vals
+        name_candidates.setdefault(Path(rel_posix).name, []).append(row_vals)
+
+    unique_by_name = {
+        name: rows[0] for name, rows in name_candidates.items() if len(rows) == 1
+    }
+    return by_rel, unique_by_name, export_keys
+
+
+def _build_audio_zip(
+    audio_dir: Path,
+    zip_path: str,
+    by_rel: Optional[Dict[str, List[Any]]] = None,
+    by_name: Optional[Dict[str, List[Any]]] = None,
+    export_keys: Optional[List[str]] = None,
+) -> int:
+    extra_keys = list(export_keys or [])
+    rel_map = by_rel or {}
+    name_map = by_name or {}
+    csv_rows: List[List[Any]] = []
+    file_count = 0
+
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-        file_count = 0
         if audio_dir.exists():
-            for file_path in audio_dir.rglob("*"):
+            for file_path in sorted(audio_dir.rglob("*")):
                 if file_path.is_file():
-                    arcname = file_path.relative_to(audio_dir)
+                    arcname = file_path.relative_to(audio_dir).as_posix()
                     zipf.write(file_path, arcname)
                     file_count += 1
+                    matched = rel_map.get(arcname) or name_map.get(file_path.name)
+                    if matched is not None:
+                        csv_rows.append([arcname] + matched)
+                    else:
+                        csv_rows.append(
+                            [
+                                arcname,
+                                "",
+                                "",
+                                "",
+                                "",
+                                file_path.name,
+                                "",
+                                file_path.stat().st_size,
+                                "",
+                                "",
+                                "",
+                                "",
+                            ]
+                            + [""] * len(extra_keys)
+                        )
+
+        if file_count > 0:
+            csv_buf = io.StringIO()
+            writer = csv.writer(csv_buf)
+            writer.writerow(
+                [
+                    "audio_file",
+                    "id",
+                    "timestamp",
+                    "log_date",
+                    "talkgroup",
+                    "filename",
+                    "duration_seconds",
+                    "file_size_bytes",
+                    "confidence",
+                    "is_reviewed",
+                    "transcript",
+                    "corrected_transcript",
+                ]
+                + extra_keys
+            )
+            writer.writerows(csv_rows)
+            zipf.writestr("metadata.csv", csv_buf.getvalue().encode("utf-8"))
+
     return file_count
 
 
 @router.get("/audio-storage/download-zip")
-async def download_audio_zip(
-    current_user: User = Depends(get_current_active_user)
+def download_audio_zip(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_logs_db),
 ):
-    """Download all saved audio files as a ZIP archive."""
+    """Download all saved audio files as a ZIP archive with metadata.csv."""
     settings = get_settings()
-    audio_dir = settings.output_dir
+    audio_dir = Path(settings.output_dir)
 
     try:
         temp_zip = tempfile.NamedTemporaryFile(delete=False, suffix='.zip')
         temp_zip.close()
 
-        file_count = await asyncio.to_thread(_build_audio_zip, audio_dir, temp_zip.name)
+        by_rel, by_name, export_keys = _build_audio_zip_metadata_index(db)
+        file_count = _build_audio_zip(
+            audio_dir,
+            temp_zip.name,
+            by_rel=by_rel,
+            by_name=by_name,
+            export_keys=export_keys,
+        )
 
         if file_count == 0:
             if os.path.exists(temp_zip.name):

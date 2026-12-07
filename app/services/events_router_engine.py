@@ -17,6 +17,7 @@ from ..config import (
     openrouter_max_tokens,
     openrouter_model,
     openrouter_reasoning_effort,
+    openrouter_reasoning_max_tokens,
     openrouter_summary_max_tokens,
     openrouter_summary_reasoning_effort,
 )
@@ -36,12 +37,22 @@ def _strip_thinking_blocks(text: str) -> str:
     return _THINK_BLOCK_RE.sub("", text).strip()
 
 
-def _apply_reasoning_payload(payload: Dict[str, Any], effort: str) -> None:
+def _apply_reasoning_payload(
+    payload: Dict[str, Any],
+    effort: str,
+    reasoning_max_tokens: Optional[int] = None,
+) -> None:
     """Configure OpenRouter reasoning parameters without suppressing enabled reasoning."""
     eff = (effort or "none").strip().lower()
     if eff == "none":
         payload["include_reasoning"] = False
         payload["reasoning"] = {"effort": "none", "exclude": True}
+    elif reasoning_max_tokens is not None and reasoning_max_tokens > 0:
+        cap = int(reasoning_max_tokens)
+        payload.pop("include_reasoning", None)
+        payload["reasoning"] = {"max_tokens": cap, "exclude": True}
+        cur_max = int(payload.get("max_tokens") or 2048)
+        payload["max_tokens"] = max(cur_max, cap + 768)
     else:
         payload.pop("include_reasoning", None)
         payload["reasoning"] = {"effort": eff, "exclude": True}
@@ -503,24 +514,7 @@ def _clean_and_parse_json(text: str) -> Optional[Dict[str, Any]]:
             except Exception:
                 pass
 
-    # 5. Text fallback parser for verbose reasoning models
-    t_lower = cleaned.lower()
-    action = "SKIP"
-    matches = re.findall(r'\baction\b.{0,40}?\b(create|attach|close|broadcast|skip)\b', t_lower, flags=re.DOTALL)
-    if matches:
-        action = matches[-1].upper()
-    
-    first_line = cleaned.split('\n')[0][:200]
-    return {
-        "action": action,
-        "event_id": None,
-        "reason": f"Heuristic recovery from text: {first_line}",
-        "event_type": None,
-        "broadcast_type": None,
-        "location": None,
-        "units": [],
-        "status_detail": None,
-    }
+    return None
 
 
 def build_user_prompt(
@@ -670,6 +664,7 @@ class EventsRouter:
         timeout_s = float(getattr(cfg, "timeout_seconds", 30) or 30)
         temperature = float(getattr(cfg, "temperature", 0.0) or 0.0)
         reasoning_effort = openrouter_reasoning_effort(cfg, events_cfg)
+        reasoning_max_tokens = openrouter_reasoning_max_tokens(cfg)
         max_tokens = openrouter_max_tokens(cfg, events_cfg)
 
         # Check rate-limit cooldown before attempting any HTTP request
@@ -747,7 +742,7 @@ class EventsRouter:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        _apply_reasoning_payload(payload, reasoning_effort)
+        _apply_reasoning_payload(payload, reasoning_effort, reasoning_max_tokens)
 
         t0 = time.perf_counter()
         raw_text = ""
@@ -766,21 +761,28 @@ class EventsRouter:
                 response.raise_for_status()
                 res_data = response.json()
                 choices = res_data.get("choices") or []
+                finish_reason = None
                 if choices:
+                    finish_reason = choices[0].get("finish_reason")
                     msg = choices[0].get("message", {}) or {}
                     raw_text = (msg.get("content") or "").strip()
                     if not raw_text:
                         raw_text = (msg.get("reasoning") or msg.get("reasoning_content") or "").strip()
 
-                # If OpenRouter returns an empty string with 200 OK, retry once without reasoning / response_format
+                # If OpenRouter returns empty content (e.g. reasoning exhausted max_tokens or provider rejected response_format),
+                # retry once without response_format and with reasoning explicitly disabled so thinking cannot starve JSON.
                 if response.is_success and not raw_text:
-                    logger.warning("EventsRouter: empty completion with 200 OK; retrying once without reasoning and response_format")
+                    logger.warning(
+                        "EventsRouter: empty completion with 200 OK (finish_reason=%s); retrying once with reasoning disabled",
+                        finish_reason,
+                    )
                     retry_payload: Dict[str, Any] = {
                         "model": model,
                         "messages": payload["messages"],
                         "temperature": temperature,
                         "max_tokens": max_tokens,
                     }
+                    _apply_reasoning_payload(retry_payload, "none")
                     retry_resp = client.post(url, headers=headers, json=retry_payload)
                     if retry_resp.is_success:
                         retry_data = retry_resp.json()

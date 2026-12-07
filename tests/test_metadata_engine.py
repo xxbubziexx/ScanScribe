@@ -1,6 +1,9 @@
 """Tests for configurable multi-recorder File Metadata & Unit ID extraction engine."""
+import csv
+import io
 import json
 import struct
+import zipfile
 from argparse import Namespace
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +18,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
 from app.cli import cmd_backfill_metadata
+from app.config import get_settings
 from app.database import Base, get_events_db, get_logs_db
 from app.main import app
 from app.models.event import Monitor, SpanStore
@@ -31,6 +35,7 @@ from app.services.metadata_engine import (
     extract_file_metadata,
     invalidate_metadata_config_cache,
     parse_pros_chunk_bytes,
+    save_metadata_config,
 )
 
 
@@ -465,3 +470,279 @@ def test_phase3_llm_router_prompt_agent_tool_and_cli_backfill(tmp_path):
         db.close()
     finally:
         eng.dispose()
+
+
+def _make_in_memory_export_ctx():
+    eng = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @sa_event.listens_for(eng, "connect")
+    def _fk(dbapi_conn, _conn_record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON;")
+        cur.close()
+
+    Base.metadata.create_all(bind=eng)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+
+    def _override_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    admin_user = User(id=1, username="admin", email="admin@localhost", is_active=True, is_admin=True)
+    app.dependency_overrides[get_events_db] = _override_db
+    app.dependency_overrides[get_logs_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    app.dependency_overrides[get_current_active_user] = lambda: admin_user
+    return eng, Session
+
+
+def test_export_dataset_persists_radio_metadata_and_deduplicates_filenames(tmp_path):
+    invalidate_metadata_config_cache()
+    eng, Session = _make_in_memory_export_ctx()
+    try:
+        db = Session()
+        cfg = default_metadata_config()
+        cfg.fields["tone"].export_csv = True
+        cfg.fields["frequency"].export_csv = False
+        save_metadata_config(db, cfg)
+
+        shard1 = tmp_path / "2026" / "12" / "05"
+        shard2 = tmp_path / "2026" / "12" / "06"
+        shard1.mkdir(parents=True)
+        shard2.mkdir(parents=True)
+        (shard1 / "clip.wav").write_bytes(b"RIFFclip1")
+        (shard2 / "clip.wav").write_bytes(b"RIFFclip2")
+        (shard2 / "unreviewed.wav").write_bytes(b"RIFFunreviewed")
+
+        row1 = LogEntry(
+            filename="clip.wav",
+            timestamp=datetime(2026, 12, 5, 10, 0, 0),
+            log_date="2026-12-05",
+            talkgroup="FIRE-DISP",
+            transcript="Engine 1 responding",
+            corrected_transcript="Engine 1 responding to Main St",
+            duration=3.2,
+            confidence=0.92,
+            is_reviewed=True,
+            is_deleted=False,
+            audio_path="audio_storage/2026/12/05/clip.wav",
+            radio_id="10401",
+            radio_alias="Engine 1",
+            system_name="MOSWIN",
+            tgid="3515",
+            frequency="154.2800",
+            extra_metadata=json.dumps({"tone": "127.3 Hz"}),
+        )
+        row2 = LogEntry(
+            filename="clip.wav",
+            timestamp=datetime(2026, 12, 6, 11, 0, 0),
+            log_date="2026-12-06",
+            talkgroup="EMS-TAC",
+            transcript="Medic 2 on scene",
+            duration=2.5,
+            confidence=0.88,
+            is_reviewed=True,
+            is_deleted=False,
+            audio_path="audio_storage/2026/12/06/clip.wav",
+            radio_id="20902",
+            radio_alias="Medic 2",
+            system_name="MOSWIN",
+            tgid="3520",
+            frequency="155.1600",
+            extra_metadata=json.dumps({"tone": "141.3 Hz"}),
+        )
+        row3 = LogEntry(
+            filename="unreviewed.wav",
+            timestamp=datetime(2026, 12, 6, 12, 0, 0),
+            log_date="2026-12-06",
+            talkgroup="LAW-1",
+            transcript="Unreviewed clip",
+            is_reviewed=False,
+            is_deleted=False,
+            audio_path="audio_storage/2026/12/06/unreviewed.wav",
+            radio_id="99999",
+        )
+        db.add_all([row1, row2, row3])
+        db.commit()
+        db.refresh(row1)
+        db.refresh(row2)
+        db.close()
+
+        client = TestClient(app)
+        settings = get_settings()
+        with patch.object(settings, "output_dir", tmp_path):
+            res = client.post("/api/logs/export-dataset")
+
+        assert res.status_code == 200
+        assert res.headers["x-export-count"] == "2"
+
+        with zipfile.ZipFile(io.BytesIO(res.content), "r") as zf:
+            names = zf.namelist()
+            assert "metadata.csv" in names
+            audio_entries = sorted(n for n in names if n.startswith("audio/"))
+            assert len(audio_entries) == 2
+            assert audio_entries == sorted(["audio/clip.wav", f"audio/{row2.id}_clip.wav"])
+            assert zf.read("audio/clip.wav") == b"RIFFclip1"
+            assert zf.read(f"audio/{row2.id}_clip.wav") == b"RIFFclip2"
+
+            reader = csv.DictReader(io.StringIO(zf.read("metadata.csv").decode("utf-8")))
+            assert reader.fieldnames == [
+                "file_name",
+                "transcription",
+                "id",
+                "timestamp",
+                "log_date",
+                "talkgroup",
+                "duration_seconds",
+                "confidence",
+                "radio_id",
+                "radio_alias",
+                "system_name",
+                "tgid",
+                "tone",
+            ]
+            rows = list(reader)
+            assert len(rows) == 2
+            assert rows[0]["transcription"] == "Engine 1 responding to Main St"
+            assert rows[0]["radio_id"] == "10401"
+            assert rows[0]["radio_alias"] == "Engine 1"
+            assert rows[0]["system_name"] == "MOSWIN"
+            assert rows[0]["tgid"] == "3515"
+            assert rows[0]["tone"] == "127.3 Hz"
+            assert rows[1]["file_name"] == f"audio/{row2.id}_clip.wav"
+            assert rows[1]["transcription"] == "Medic 2 on scene"
+            assert rows[1]["radio_id"] == "20902"
+            assert rows[1]["tone"] == "141.3 Hz"
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_metadata_config_cache()
+        eng.dispose()
+
+
+def test_audio_storage_download_zip_includes_metadata_csv(tmp_path):
+    invalidate_metadata_config_cache()
+    eng, Session = _make_in_memory_export_ctx()
+    try:
+        db = Session()
+        cfg = default_metadata_config()
+        cfg.fields["tone"].export_csv = True
+        save_metadata_config(db, cfg)
+
+        client = TestClient(app)
+        settings = get_settings()
+
+        # Empty directory returns 404
+        with patch.object(settings, "output_dir", tmp_path):
+            r_empty = client.get("/api/settings/audio-storage/download-zip")
+        assert r_empty.status_code == 404
+
+        shard = tmp_path / "2026" / "12" / "06"
+        shard.mkdir(parents=True)
+        (shard / "dispatch.wav").write_bytes(b"RIFFdispatch")
+        (tmp_path / "orphan.wav").write_bytes(b"RIFForphan")
+
+        matched_row = LogEntry(
+            filename="dispatch.wav",
+            timestamp=datetime(2026, 12, 6, 14, 30, 0),
+            log_date="2026-12-06",
+            talkgroup="FIRE-DISP",
+            transcript="Structure fire on Oak St",
+            duration=4.0,
+            file_size=12,
+            confidence=0.95,
+            is_reviewed=True,
+            is_deleted=False,
+            audio_path="audio_storage/2026/12/06/dispatch.wav",
+            radio_id="49004",
+            radio_alias="Battalion 1",
+            system_name="MOSWIN",
+            tgid="3515",
+            frequency="853.5000",
+            extra_metadata=json.dumps({"tone": "127.3 Hz"}),
+        )
+        db.add(matched_row)
+        db.commit()
+        db.close()
+
+        with patch.object(settings, "output_dir", tmp_path):
+            res = client.get("/api/settings/audio-storage/download-zip")
+
+        assert res.status_code == 200
+        assert res.headers["content-type"] == "application/zip"
+
+        with zipfile.ZipFile(io.BytesIO(res.content), "r") as zf:
+            names = zf.namelist()
+            assert "2026/12/06/dispatch.wav" in names
+            assert "orphan.wav" in names
+            assert "metadata.csv" in names
+
+            rows = list(csv.DictReader(io.StringIO(zf.read("metadata.csv").decode("utf-8"))))
+            by_file = {r["audio_file"]: r for r in rows}
+            assert set(by_file.keys()) == {"2026/12/06/dispatch.wav", "orphan.wav"}
+            assert by_file["2026/12/06/dispatch.wav"]["talkgroup"] == "FIRE-DISP"
+            assert by_file["2026/12/06/dispatch.wav"]["transcript"] == "Structure fire on Oak St"
+            assert by_file["2026/12/06/dispatch.wav"]["radio_id"] == "49004"
+            assert by_file["2026/12/06/dispatch.wav"]["system_name"] == "MOSWIN"
+            assert by_file["2026/12/06/dispatch.wav"]["tone"] == "127.3 Hz"
+            assert by_file["orphan.wav"]["id"] == ""
+            assert by_file["orphan.wav"]["filename"] == "orphan.wav"
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_metadata_config_cache()
+        eng.dispose()
+
+
+def test_logs_export_csv_respects_is_reviewed_filter():
+    invalidate_metadata_config_cache()
+    eng, Session = _make_in_memory_export_ctx()
+    try:
+        db = Session()
+        save_metadata_config(db, default_metadata_config())
+        r1 = LogEntry(
+            filename="rev.wav",
+            timestamp=datetime(2026, 12, 6, 9, 0, 0),
+            log_date="2026-12-06",
+            talkgroup="FIRE-1",
+            transcript="Reviewed transmission",
+            is_reviewed=True,
+            is_deleted=False,
+            audio_path="file not saved",
+            radio_id="101",
+            system_name="MOSWIN",
+        )
+        r2 = LogEntry(
+            filename="unrev.wav",
+            timestamp=datetime(2026, 12, 6, 9, 5, 0),
+            log_date="2026-12-06",
+            talkgroup="FIRE-1",
+            transcript="Unreviewed transmission",
+            is_reviewed=False,
+            is_deleted=False,
+            audio_path="file not saved",
+            radio_id="202",
+            system_name="MOSWIN",
+        )
+        db.add_all([r1, r2])
+        db.commit()
+        db.close()
+
+        client = TestClient(app)
+        res = client.get("/api/logs/export", params={"is_reviewed": "true"})
+        assert res.status_code == 200
+        rows = list(csv.DictReader(io.StringIO(res.text)))
+        assert len(rows) == 1
+        assert rows[0]["Filename"] == "rev.wav"
+        assert rows[0]["radio_id"] == "101"
+        assert rows[0]["system_name"] == "MOSWIN"
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_metadata_config_cache()
+        eng.dispose()
+

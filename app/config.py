@@ -181,7 +181,8 @@ class OpenRouterConfig(BaseModel):
     model_name: str = "google/gemini-2.5-flash"
     timeout_seconds: int = 30
     temperature: float = 0.0
-    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "low"
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "none"
+    reasoning_max_tokens: Optional[int] = None
     max_tokens: int = 2048
     summary_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "none"
     summary_max_tokens: int = 512
@@ -247,10 +248,27 @@ def openrouter_reasoning_effort(cfg: Optional[OpenRouterConfig] = None, events_c
             if norm in VALID_REASONING_EFFORTS:
                 return norm
     if cfg is not None:
-        val = str(getattr(cfg, "reasoning_effort", "low") or "low").strip().lower()
+        val = str(getattr(cfg, "reasoning_effort", "none") or "none").strip().lower()
         if val in VALID_REASONING_EFFORTS:
             return val
-    return "low"
+    return "none"
+
+
+def openrouter_reasoning_max_tokens(cfg: Optional[OpenRouterConfig] = None) -> Optional[int]:
+    """Optional hard cap for OpenRouter reasoning tokens when reasoning is enabled."""
+    env = (os.getenv("OPENROUTER_REASONING_MAX_TOKENS") or "").strip()
+    if env:
+        try:
+            parsed = int(env)
+            if parsed > 0:
+                return max(64, parsed)
+        except ValueError:
+            pass
+    if cfg is not None:
+        raw = getattr(cfg, "reasoning_max_tokens", None)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return max(64, raw)
+    return None
 
 
 def openrouter_max_tokens(cfg: Optional[OpenRouterConfig] = None, events_cfg: Any = None) -> int:

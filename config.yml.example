@@ -112,9 +112,12 @@ openrouter:
   timeout_seconds: 30
   temperature: 0.0
   # Reasoning effort for routing decisions: none | minimal | low | medium | high
-  # Recommended: "low" for reasoning models (e.g. nvidia/nemotron-3.5-super-vl, nvidia/nemotron-3-super-120b-a12b)
-  reasoning_effort: "low"
-  # Output token budget (shared with internal reasoning tokens; raise to 3072-4096 for medium/high effort)
+  # Recommended: "none" for fastest/most reliable real-time routing (1-2s on nvidia/nemotron-3.5-super-vl:free)
+  reasoning_effort: "none"
+  # Optional hard token cap on internal reasoning when reasoning_effort != "none" (e.g. 512).
+  # Prevents reasoning models (such as Nemotron) from exhausting max_tokens before emitting JSON.
+  reasoning_max_tokens: null
+  # Output token budget (shared with internal reasoning tokens; raise to 3072-4096 for uncapped medium/high effort)
   max_tokens: 2048
   # Reasoning effort and token budget for 1-3 sentence incident header summaries
   summary_reasoning_effort: "none"

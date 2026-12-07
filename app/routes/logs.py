@@ -4,7 +4,7 @@ import re
 import zipfile
 from pathlib import Path
 from datetime import date
-from typing import Optional, List
+from typing import Any, Dict, List, Optional
 import io
 import csv
 
@@ -245,6 +245,7 @@ async def export_logs_csv(
     system_name: Optional[str] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    is_reviewed: Optional[bool] = None,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_logs_db)
 ):
@@ -268,6 +269,8 @@ async def export_logs_csv(
         query = query.filter(LogEntry.log_date >= date_from.isoformat())
     if date_to:
         query = query.filter(LogEntry.log_date <= date_to.isoformat())
+    if is_reviewed is not None:
+        query = query.filter(LogEntry.is_reviewed == is_reviewed)
     
     query = query.order_by(LogEntry.timestamp.desc())
     logs = query.all()
@@ -537,52 +540,80 @@ async def unreview_log(
     return {"success": True, "log_id": log.id, "is_reviewed": False}
 
 @router.post("/export-dataset")
-async def export_dataset(
+def export_dataset(
     request: ExportDatasetRequest = None,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_logs_db)
 ):
     """Export a Whisper fine-tuning dataset (audio files + metadata.csv)."""
     settings = get_settings()
-    
+    output_dir = Path(settings.output_dir)
+
     query = db.query(LogEntry).filter(
         LogEntry.is_deleted.is_not(True),
         LogEntry.is_reviewed == True
     )
     if request and request.log_ids:
         query = query.filter(LogEntry.id.in_(request.log_ids))
-    logs = query.all()
-    
+    logs = query.order_by(LogEntry.timestamp.asc(), LogEntry.id.asc()).all()
+
+    export_fields = get_export_csv_field_items(get_metadata_config(db))
+    fieldnames = [
+        "file_name",
+        "transcription",
+        "id",
+        "timestamp",
+        "log_date",
+        "talkgroup",
+        "duration_seconds",
+        "confidence",
+    ] + [f.key for f in export_fields]
+
     buf = io.BytesIO()
+    used_arcnames: set[str] = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        metadata = []
+        metadata: List[Dict[str, Any]] = []
         for log in logs:
             if is_saved(log.audio_path):
-                audio_file = resolve_audio_file(log.audio_path, Path(settings.output_dir))
+                audio_file = resolve_audio_file(log.audio_path, output_dir)
                 if audio_file:
                     arcname = f"audio/{audio_file.name}"
+                    if arcname in used_arcnames:
+                        arcname = f"audio/{log.id}_{audio_file.name}"
+                    used_arcnames.add(arcname)
                     zf.write(audio_file, arcname)
-                    
-                    # Add to metadata
+
                     transcript = log.corrected_transcript if log.corrected_transcript is not None else log.transcript
-                    metadata.append({
+                    row_dict: Dict[str, Any] = {
                         "file_name": arcname,
-                        "transcription": transcript
-                    })
-        
-        # Create metadata.csv
+                        "transcription": transcript or "",
+                        "id": log.id,
+                        "timestamp": log.timestamp.isoformat() if log.timestamp else "",
+                        "log_date": log.log_date or "",
+                        "talkgroup": log.talkgroup or "",
+                        "duration_seconds": log.duration if log.duration is not None else "",
+                        "confidence": log.confidence if log.confidence is not None else "",
+                    }
+                    extra_vals = extract_log_export_values(log, export_fields)
+                    for field_item, val in zip(export_fields, extra_vals):
+                        row_dict[field_item.key] = val
+                    metadata.append(row_dict)
+
         metadata_csv = io.StringIO()
-        writer = csv.DictWriter(metadata_csv, fieldnames=["file_name", "transcription"])
+        writer = csv.DictWriter(metadata_csv, fieldnames=fieldnames)
         writer.writeheader()
         for row in metadata:
             writer.writerow(row)
-            
+
         zf.writestr("metadata.csv", metadata_csv.getvalue().encode("utf-8"))
-        
+
     buf.seek(0)
     filename = f"whisper_dataset_{date.today().isoformat()}.zip"
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "X-Export-Count": str(len(metadata)),
+        },
     )

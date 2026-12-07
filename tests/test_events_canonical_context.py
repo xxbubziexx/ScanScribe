@@ -470,6 +470,10 @@ def test_route_transcript_empty_response_retry_fallback(monkeypatch):
     )
 
     assert mock_client.post.call_count == 2
+    retry_payload = mock_client.post.call_args_list[1].kwargs["json"]
+    assert retry_payload["include_reasoning"] is False
+    assert retry_payload["reasoning"] == {"effort": "none", "exclude": True}
+    assert "response_format" not in retry_payload
     assert result["action"] == "ATTACH"
     assert result["event_id"] == "evt_col123"
     assert result["units"] == ["Air Evac"]
@@ -979,20 +983,22 @@ def test_clean_and_parse_json_strips_think_blocks_with_braces():
 
 
 def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
-    """Verify OpenRouter reasoning_effort & max_tokens configuration, legacy fallback, and summary settings."""
+    """Verify OpenRouter reasoning_effort, reasoning_max_tokens, legacy fallback, and summary settings."""
     from unittest.mock import MagicMock
     from app.config import (
         Config,
         OpenRouterConfig,
         openrouter_max_tokens,
         openrouter_reasoning_effort,
+        openrouter_reasoning_max_tokens,
         openrouter_summary_max_tokens,
         openrouter_summary_reasoning_effort,
     )
 
-    # 1. Default OpenRouterConfig uses low reasoning and 2048 tokens; summary defaults to none / 512
+    # 1. Default OpenRouterConfig uses reasoning_effort="none" and 2048 tokens; summary defaults to none / 512
     default_or = OpenRouterConfig()
-    assert openrouter_reasoning_effort(default_or) == "low"
+    assert openrouter_reasoning_effort(default_or) == "none"
+    assert openrouter_reasoning_max_tokens(default_or) is None
     assert openrouter_max_tokens(default_or) == 2048
     assert openrouter_summary_reasoning_effort(default_or) == "none"
     assert openrouter_summary_max_tokens(default_or) == 512
@@ -1003,8 +1009,15 @@ def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
     assert openrouter_max_tokens(default_or, legacy_ep) == 3072
 
     # Explicit OpenRouterConfig overrides legacy fields
-    explicit_or = OpenRouterConfig(reasoning_effort="none", max_tokens=1024, summary_reasoning_effort="minimal", summary_max_tokens=768)
-    assert openrouter_reasoning_effort(explicit_or, legacy_ep) == "none"
+    explicit_or = OpenRouterConfig(
+        reasoning_effort="low",
+        reasoning_max_tokens=512,
+        max_tokens=1024,
+        summary_reasoning_effort="minimal",
+        summary_max_tokens=768,
+    )
+    assert openrouter_reasoning_effort(explicit_or, legacy_ep) == "low"
+    assert openrouter_reasoning_max_tokens(explicit_or) == 512
     assert openrouter_max_tokens(explicit_or, legacy_ep) == 1024
     assert openrouter_summary_reasoning_effort(explicit_or) == "minimal"
     assert openrouter_summary_max_tokens(explicit_or) == 768
@@ -1012,7 +1025,7 @@ def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
     # 3. Verify HTTP payloads sent by route_transcript and generate_event_summary
     monkeypatch.setattr("app.services.events_router_engine.openrouter_api_key", lambda cfg: "test_key")
     monkeypatch.setattr("app.services.events_router_engine.openrouter_base_url", lambda cfg: "https://openrouter.ai/api/v1")
-    monkeypatch.setattr("app.services.events_router_engine.openrouter_model", lambda cfg: "nvidia/nemotron-3.5-super-vl")
+    monkeypatch.setattr("app.services.events_router_engine.openrouter_model", lambda cfg: "nvidia/nemotron-3.5-super-vl:free")
 
     sent_payloads = []
     mock_resp = MagicMock()
@@ -1034,8 +1047,19 @@ def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
     mock_client.post.side_effect = _capture_post
     monkeypatch.setattr("httpx.Client", lambda **kwargs: mock_client)
 
+    # Default (reasoning_effort="none")
+    mock_settings_default = MagicMock()
+    mock_settings_default.config = Config(openrouter=OpenRouterConfig())
+    monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_default)
+
+    EventsRouter.route_transcript(monitor_name="Fire", talkgroup="FIRE-1", transcript="10-4")
+    assert sent_payloads[-1]["include_reasoning"] is False
+    assert sent_payloads[-1]["reasoning"] == {"effort": "none", "exclude": True}
+    assert sent_payloads[-1]["max_tokens"] == 2048
+
+    # Explicit low reasoning without reasoning_max_tokens
     mock_settings_low = MagicMock()
-    mock_settings_low.config = Config(openrouter=OpenRouterConfig())
+    mock_settings_low.config = Config(openrouter=OpenRouterConfig(reasoning_effort="low", max_tokens=2048))
     monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_low)
 
     EventsRouter.route_transcript(monitor_name="Fire", talkgroup="FIRE-1", transcript="10-4")
@@ -1043,14 +1067,17 @@ def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
     assert "include_reasoning" not in sent_payloads[-1]
     assert sent_payloads[-1]["max_tokens"] == 2048
 
-    mock_settings_none = MagicMock()
-    mock_settings_none.config = Config(openrouter=OpenRouterConfig(reasoning_effort="none", max_tokens=1536))
-    monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_none)
+    # Explicit reasoning_max_tokens=512 with max_tokens=1024 bumps max_tokens to 1280 (512 + 768)
+    mock_settings_capped = MagicMock()
+    mock_settings_capped.config = Config(
+        openrouter=OpenRouterConfig(reasoning_effort="low", reasoning_max_tokens=512, max_tokens=1024)
+    )
+    monkeypatch.setattr("app.services.events_router_engine.get_settings", lambda: mock_settings_capped)
 
     EventsRouter.route_transcript(monitor_name="Fire", talkgroup="FIRE-1", transcript="10-4")
-    assert sent_payloads[-1]["include_reasoning"] is False
-    assert sent_payloads[-1]["reasoning"] == {"effort": "none", "exclude": True}
-    assert sent_payloads[-1]["max_tokens"] == 1536
+    assert sent_payloads[-1]["reasoning"] == {"max_tokens": 512, "exclude": True}
+    assert "include_reasoning" not in sent_payloads[-1]
+    assert sent_payloads[-1]["max_tokens"] == 1280
 
     mock_resp.json.return_value = {
         "choices": [{"message": {"content": "<think>internal note</think>Engine 4 responded to Main St."}}]
@@ -1066,6 +1093,18 @@ def test_openrouter_reasoning_effort_config_and_payload(monkeypatch):
     assert sent_payloads[-1]["include_reasoning"] is False
     assert sent_payloads[-1]["reasoning"] == {"effort": "none", "exclude": True}
     assert sent_payloads[-1]["max_tokens"] == 512
+
+
+def test_clean_and_parse_json_rejects_truncated_reasoning_prose():
+    """Verify truncated reasoning prose without JSON returns None instead of fabricating a routing action."""
+    from app.services.events_router_engine import _clean_and_parse_json
+
+    truncated_prose = (
+        "Let me analyze this transmission step by step.\n"
+        "The transcript mentions an unconscious patient on Walnut Street.\n"
+        "The action should be create because there are no open incidents."
+    )
+    assert _clean_and_parse_json(truncated_prose) is None
 
 
 def test_pipeline_enriches_recent_spans_with_seq_label_and_policy_gated_rid():

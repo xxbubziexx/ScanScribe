@@ -180,3 +180,28 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
 - **Verification Performed:**
   - `.venv\Scripts\python.exe -m pytest tests/test_events_canonical_context.py tests/test_event_summary_generation.py tests/test_global_prompt_rules.py tests/test_modernbert_ner.py tests/test_metadata_engine.py -v`: **64 passed** (`1.82s`).
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **238 passed** (`28.03s`).
+
+### 2026-12-06 (Persist Radio Metadata Across Dataset & Audio Storage ZIP Exports) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Dataset ZIP & Reviewed CSV Filter ([`app/routes/logs.py`](file:///a:/Scanscribe_Projects/scanscribe/app/routes/logs.py)):** Added `is_reviewed` query filtering to `GET /api/logs/export`, converted `POST /api/logs/export-dataset` to sync threadpool execution, preserved `file_name` and `transcription` as the leading columns in `metadata.csv` while appending `id`, `timestamp`, `log_date`, `talkgroup`, `duration_seconds`, `confidence`, and all `export_csv=True` radio metadata fields (`extract_log_export_values`), added `X-Export-Count`, and deduplicated colliding cross-shard filenames (`audio/{log.id}_{name}`).
+  - **Audio Storage Full ZIP `metadata.csv` ([`app/routes/settings.py`](file:///a:/Scanscribe_Projects/scanscribe/app/routes/settings.py)):** Added `_build_audio_zip_metadata_index()` (`LogEntry.is_deleted.is_not(True)`) and updated `_build_audio_zip()` + `GET /api/settings/audio-storage/download-zip` to embed `metadata.csv` alongside archived audio files with transmission columns and `export_csv=True` radio metadata fields (gracefully leaving unmatched disk files with empty DB/metadata columns).
+  - **UI Tooltip & Dist Build ([`MetadataSettingsPanel.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/pages/Settings/MetadataSettingsPanel.tsx)):** Updated the `Export CSV` `InfoTooltip` description to cover Dataset ZIP and Audio Storage ZIP `metadata.csv` exports and rebuilt `app/frontend/dist/`.
+  - **Tests ([`tests/test_metadata_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_metadata_engine.py)):** Added 3 integration tests (`test_export_dataset_persists_radio_metadata_and_deduplicates_filenames`, `test_audio_storage_download_zip_includes_metadata_csv`, `test_logs_export_csv_respects_is_reviewed_filter`).
+- **Live Ubuntu Ingestion Impact:**
+  - Zero DB schema changes. Code changes apply on container restart (`scanscribe restart`).
+- **Verification Performed:**
+  - `.venv\Scripts\python.exe -m pytest tests/test_metadata_engine.py tests/test_database_dashboard.py -v`: **16 passed** (`2.57s`).
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **241 passed** (`27.93s`).
+  - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 1.57s`).
+  - `npx.cmd vitest run src/test/MetadataSettings.test.tsx`: **1 test file passed (2 tests passed)**.
+
+### 2026-12-07 (EventsRouter Reasoning Starvation Fix & Nemotron 3.5 Super VL Deployment) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Diagnosed Live Node (`192.168.10.120`) Routing Failures:** `nvidia/nemotron-3.5-lightning:free` ignored `reasoning.effort="low"` as a tight token cap, exhausting all 2,048 `max_tokens` inside hidden reasoning (`content=""`, `finish_reason="length"`), triggering an empty-completion retry that dropped `reasoning` (re-enabling unbounded thinking and timing out/truncating again after 24–33s), and feeding truncated reasoning prose into `_clean_and_parse_json` Step 5's regex fallback.
+  - **Reasoning Config Defaults & Hard Cap ([`app/config.py`](file:///a:/Scanscribe_Projects/scanscribe/app/config.py), [`config.yml.example`](file:///a:/Scanscribe_Projects/scanscribe/config.yml.example)):** Changed default `OpenRouterConfig.reasoning_effort` (and `openrouter_reasoning_effort` fallback) to `"none"`, and added `reasoning_max_tokens: Optional[int] = None` + `openrouter_reasoning_max_tokens()` (`OPENROUTER_REASONING_MAX_TOKENS` env var support).
+  - **Router Hardening ([`events_router_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events_router_engine.py)):** Updated `_apply_reasoning_payload()` to enforce `reasoning: {"max_tokens": cap, "exclude": True}` and ensure `max_tokens >= cap + 768` when `reasoning_max_tokens` is set; updated empty-completion retry to log `finish_reason` and explicitly set `reasoning_effort="none"` (`include_reasoning: False`) rather than dropping `reasoning`; removed Step 5 lossy prose-regex decision recovery in `_clean_and_parse_json()` (returns `None` on non-JSON so `route_transcript()` fails cleanly with `JSON parse error`).
+  - **Tests ([`tests/test_events_canonical_context.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_events_canonical_context.py)):** Updated `test_openrouter_reasoning_effort_config_and_payload` and `test_route_transcript_empty_response_retry_fallback`, and added `test_clean_and_parse_json_rejects_truncated_reasoning_prose`.
+  - **Live Node Deployment (`192.168.10.120`):** Switched `/home/user/scanscribe/config.yml` `openrouter.model_name` to `nvidia/nemotron-3.5-super-vl:free` (supports `response_format: json_object`) with `reasoning_effort: "none"`, pulled `snapshot`, and restarted `scanscribe.service`.
+- **Verification Performed:**
+  - `.venv\Scripts\python.exe -m pytest tests/test_events_canonical_context.py tests/test_event_summary_generation.py tests/test_global_prompt_rules.py tests/test_metadata_engine.py -v`: **60 passed**.
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **242 passed** (`70.92s`).

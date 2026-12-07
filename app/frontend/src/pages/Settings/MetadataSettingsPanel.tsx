@@ -838,7 +838,7 @@ export function MetadataSettingsPanel() {
                     <InfoTooltip
                       label="Info: Export CSV"
                       title="Include in Exports"
-                      content="Appends this field as a column in Transmissions CSV exports (/api/logs/export) and Bulk Audio ZIP metadata.csv files."
+                      content="Appends this field as a column in Transmissions CSV (/api/logs/export), Bulk Audio ZIP, Fine-Tuning Dataset ZIP, and Audio Storage ZIP metadata.csv files."
                     />
                   </span>
                 </th>
