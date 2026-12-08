@@ -205,3 +205,17 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
 - **Verification Performed:**
   - `.venv\Scripts\python.exe -m pytest tests/test_events_canonical_context.py tests/test_event_summary_generation.py tests/test_global_prompt_rules.py tests/test_metadata_engine.py -v`: **60 passed**.
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **242 passed** (`70.92s`).
+
+### 2026-12-08 (OpenRouter Rate Limiter Auto-Reset on Model/Config Change) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Model-Aware Cooldown Tracking ([`events_router_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/events_router_engine.py)):** Moved `rate_limiter_config`, `EventsSessionLocal`, and `SystemSetting` imports to module top level; added `_rate_limited_model` tracking (persisted as `"model"` in `system_settings["openrouter_rate_limit"]`) to `OpenRouterRateLimitManager`. `is_rate_limited()` now checks both in-memory and DB-persisted model names against the active `openrouter_model()` (before active or `auto_start_events_after_timeout=False` paused checks) and automatically calls `reset()` if the configured model changed. Updated `get_status()` to expose `model`, and updated `EventsRouter.route_transcript()` and `EventsRouter.generate_event_summary()` to pass the active `model` to `is_rate_limited()` and `record_429()`.
+  - **Config Save Auto-Reset ([`app/routes/settings.py`](file:///a:/Scanscribe_Projects/scanscribe/app/routes/settings.py)):** Updated `save_config_file()` (`POST /api/settings/config`) to compare effective `openrouter_model`, `openrouter_base_url`, and `openrouter_api_key` before vs. after `reload_settings()`, calling `OpenRouterRateLimitManager.reset()` immediately whenever OpenRouter model, endpoint, or credentials change (without logging `api_key`, and covering legacy untagged DB cooldowns).
+  - **Frontend Alignment ([`types/events.ts`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/types/events.ts), [`SettingsPage.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/pages/Settings/SettingsPage.tsx)):** Added optional `model?: string | null` on `RateLimitStatus`, invalidated `['events-rate-limit-status']` in `saveMutation.onSuccess`, and rebuilt [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
+  - **Regression Tests ([`tests/test_events_canonical_context.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_events_canonical_context.py)):** Added `test_openrouter_rate_limit_clears_when_configured_model_changes`, `test_openrouter_rate_limit_persisted_db_clears_after_restart_on_model_change`, and `test_settings_save_config_resets_rate_limit_on_openrouter_model_change`.
+- **Live Ubuntu Ingestion Impact:**
+  - Zero DB schema changes. Application edits take effect on container restart (`scanscribe restart`). Existing persisted `openrouter_rate_limit` rows without `"model"` will be cleared automatically if OpenRouter settings are saved via the Settings UI or once the cooldown expires / is manually reset.
+- **Verification Performed:**
+  - `.venv\Scripts\python.exe -m pytest tests/test_events_canonical_context.py tests/test_event_summary_generation.py -v`: **45 passed** (`7.89s`).
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **245 passed** (`33.05s`).
+  - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 4.61s`).
+  - Vitest (`AdminMobileRestriction.test.tsx`, `EventsIncidentsPage.test.tsx`): **2 test files passed (12 tests passed)**.

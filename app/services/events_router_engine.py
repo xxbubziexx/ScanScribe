@@ -20,7 +20,10 @@ from ..config import (
     openrouter_reasoning_max_tokens,
     openrouter_summary_max_tokens,
     openrouter_summary_reasoning_effort,
+    rate_limiter_config,
 )
+from ..database import EventsSessionLocal
+from ..models.event import SystemSetting
 
 logger = logging.getLogger(__name__)
 
@@ -72,14 +75,24 @@ class OpenRouterRateLimitManager:
     _cooldown_until: float = 0.0
     _cooldown_reason: str = ""
     _limit_source: str = ""
+    _rate_limited_model: str = ""
     _last_log_ts: float = 0.0
+
+    @classmethod
+    def _current_configured_model(cls) -> str:
+        """Resolve the currently configured OpenRouter model name."""
+        try:
+            settings = get_settings()
+            cfg = getattr(settings.config, "openrouter", None) or getattr(settings.config, "incidents_ollama", None)
+            return openrouter_model(cfg)
+        except Exception as exc:
+            logger.debug("OpenRouterRateLimitManager: could not resolve configured model: %s", exc)
+            return ""
 
     @classmethod
     def _save_to_db(cls, data: Dict[str, Any]) -> None:
         """Persist rate-limit state into events database so it survives container restarts."""
         try:
-            from ..database import EventsSessionLocal
-            from ..models.event import SystemSetting
             db = EventsSessionLocal()
             try:
                 row = db.query(SystemSetting).filter(SystemSetting.key == "openrouter_rate_limit").first()
@@ -99,8 +112,6 @@ class OpenRouterRateLimitManager:
     def _load_from_db(cls) -> Optional[Dict[str, Any]]:
         """Load persisted rate-limit state from events database."""
         try:
-            from ..database import EventsSessionLocal
-            from ..models.event import SystemSetting
             db = EventsSessionLocal()
             try:
                 row = db.query(SystemSetting).filter(SystemSetting.key == "openrouter_rate_limit").first()
@@ -116,8 +127,6 @@ class OpenRouterRateLimitManager:
     def _clear_in_db(cls) -> None:
         """Remove persisted rate-limit state from events database."""
         try:
-            from ..database import EventsSessionLocal
-            from ..models.event import SystemSetting
             db = EventsSessionLocal()
             try:
                 row = db.query(SystemSetting).filter(SystemSetting.key == "openrouter_rate_limit").first()
@@ -126,15 +135,29 @@ class OpenRouterRateLimitManager:
                     db.commit()
             finally:
                 db.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("OpenRouterRateLimitManager: could not clear DB state: %s", exc)
 
     @classmethod
-    def is_rate_limited(cls) -> Tuple[bool, float, str]:
+    def is_rate_limited(cls, current_model: Optional[str] = None) -> Tuple[bool, float, str]:
         """Return (is_limited, seconds_remaining, reason). Checks in-memory cache, DB, and config settings."""
-        from ..config import rate_limiter_config
         rl_cfg = rate_limiter_config()
         if not getattr(rl_cfg, "enabled", True):
+            return False, 0.0, ""
+
+        active_model = (current_model or "").strip() or cls._current_configured_model()
+        if (
+            cls._cooldown_until > 0.0
+            and cls._rate_limited_model
+            and active_model
+            and cls._rate_limited_model != active_model
+        ):
+            logger.info(
+                "OpenRouterRateLimitManager: configured OpenRouter model changed (%s -> %s); clearing rate-limit cooldown.",
+                cls._rate_limited_model,
+                active_model,
+            )
+            cls.reset()
             return False, 0.0, ""
 
         now = time.time()
@@ -146,21 +169,34 @@ class OpenRouterRateLimitManager:
         db_state = cls._load_from_db()
         if db_state and db_state.get("cooldown_until"):
             try:
+                db_model = str(db_state.get("model") or "").strip()
+                if db_model and active_model and db_model != active_model:
+                    logger.info(
+                        "OpenRouterRateLimitManager: configured OpenRouter model changed (%s -> %s); clearing persisted rate-limit cooldown.",
+                        db_model,
+                        active_model,
+                    )
+                    cls.reset()
+                    return False, 0.0, ""
+
                 until = float(db_state["cooldown_until"])
                 if until > now:
                     cls._cooldown_until = until
                     cls._cooldown_reason = str(db_state.get("reason") or "Rate limit exceeded")
                     cls._limit_source = str(db_state.get("limit_source") or "")
+                    cls._rate_limited_model = db_model
                     return True, until - now, cls._cooldown_reason
                 else:
                     auto_start = getattr(rl_cfg, "auto_start_events_after_timeout", True)
                     if not auto_start:
                         cls._cooldown_until = until
+                        cls._rate_limited_model = db_model
                         cls._cooldown_reason = "Rate limit timeout reached. Auto-start is disabled in config. Events routing remains paused until ScanScribe is restarted or reset."
                         return True, 0.0, cls._cooldown_reason
                     cls._clear_in_db()
                     cls._cooldown_until = 0.0
                     cls._cooldown_reason = ""
+                    cls._rate_limited_model = ""
             except (ValueError, TypeError):
                 cls._clear_in_db()
 
@@ -172,6 +208,7 @@ class OpenRouterRateLimitManager:
                 return True, 0.0, cls._cooldown_reason
             cls._cooldown_until = 0.0
             cls._cooldown_reason = ""
+            cls._rate_limited_model = ""
             cls._clear_in_db()
 
         return False, 0.0, ""
@@ -179,7 +216,6 @@ class OpenRouterRateLimitManager:
     @classmethod
     def get_status(cls) -> Dict[str, Any]:
         """Return structured rate limit status for API and UI consumers."""
-        from ..config import rate_limiter_config
         rl_cfg = rate_limiter_config()
         enabled = bool(getattr(rl_cfg, "enabled", True))
         auto_start = bool(getattr(rl_cfg, "auto_start_events_after_timeout", True))
@@ -204,6 +240,7 @@ class OpenRouterRateLimitManager:
             "seconds_remaining": max(0.0, round(rem, 1)),
             "reason": reason if is_limited else None,
             "limit_source": cls._limit_source if is_limited else None,
+            "model": (cls._rate_limited_model or None) if is_limited else None,
             "reset_time_formatted": reset_formatted,
         }
 
@@ -213,9 +250,9 @@ class OpenRouterRateLimitManager:
         status_code: int,
         headers: Any = None,
         body_text: str = "",
+        model: Optional[str] = None,
     ) -> float:
         """Parse 429 response headers and body to compute exact cooldown timestamp, persisting to DB."""
-        from ..config import rate_limiter_config
         rl_cfg = rate_limiter_config()
         if not getattr(rl_cfg, "enabled", True):
             logger.info("OpenRouterRateLimitManager: rate limiter is disabled in configuration. Skipping cooldown.")
@@ -301,9 +338,11 @@ class OpenRouterRateLimitManager:
         wait_seconds = max(5.0, min(86400.0, wait_seconds))
         cooldown_until = target_until if (target_until and target_until > now) else (now + wait_seconds)
 
+        limited_model = (model or "").strip() or cls._current_configured_model()
         cls._cooldown_until = cooldown_until
         cls._cooldown_reason = reason
         cls._limit_source = source
+        cls._rate_limited_model = limited_model
 
         # Persist to DB
         cls._save_to_db({
@@ -312,6 +351,7 @@ class OpenRouterRateLimitManager:
             "cooldown_until_iso": datetime.fromtimestamp(cooldown_until, timezone.utc).isoformat(),
             "reason": reason,
             "limit_source": source,
+            "model": limited_model,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
 
@@ -332,6 +372,7 @@ class OpenRouterRateLimitManager:
         cls._cooldown_until = 0.0
         cls._cooldown_reason = ""
         cls._limit_source = ""
+        cls._rate_limited_model = ""
         cls._last_log_ts = 0.0
         cls._clear_in_db()
 
@@ -668,7 +709,7 @@ class EventsRouter:
         max_tokens = openrouter_max_tokens(cfg, events_cfg)
 
         # Check rate-limit cooldown before attempting any HTTP request
-        is_limited, rem, reason = OpenRouterRateLimitManager.is_rate_limited()
+        is_limited, rem, reason = OpenRouterRateLimitManager.is_rate_limited(current_model=model)
         if is_limited:
             now = time.time()
             if now - OpenRouterRateLimitManager._last_log_ts > 60.0:
@@ -801,6 +842,7 @@ class EventsRouter:
                     status_code=429,
                     headers=e.response.headers,
                     body_text=e.response.text,
+                    model=model,
                 )
         except Exception as e:
             error_msg = str(e)
@@ -915,10 +957,6 @@ class EventsRouter:
         if not attachments:
             return current_summary
 
-        is_limited, rem, reason = OpenRouterRateLimitManager.is_rate_limited()
-        if is_limited:
-            return current_summary
-
         settings = get_settings()
         cfg = getattr(settings.config, "openrouter", None) or getattr(settings.config, "incidents_ollama", None)
 
@@ -928,6 +966,10 @@ class EventsRouter:
         timeout_s = float(getattr(cfg, "timeout_seconds", 30) or 30)
         summary_effort = openrouter_summary_reasoning_effort(cfg)
         summary_max_tokens = openrouter_summary_max_tokens(cfg)
+
+        is_limited, rem, reason = OpenRouterRateLimitManager.is_rate_limited(current_model=model)
+        if is_limited:
+            return current_summary
 
         if not api_key:
             logger.warning("EventsRouter.generate_event_summary: OPENROUTER_API_KEY not configured.")
@@ -994,6 +1036,7 @@ class EventsRouter:
                     status_code=429,
                     headers=e.response.headers,
                     body_text=e.response.text,
+                    model=model,
                 )
         except Exception as e:
             logger.error("EventsRouter summary call failed: %s", e)

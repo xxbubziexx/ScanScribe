@@ -21,7 +21,14 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from ..config import get_settings, reload_settings, save_config
+from ..config import (
+    get_settings,
+    openrouter_api_key,
+    openrouter_base_url,
+    openrouter_model,
+    reload_settings,
+    save_config,
+)
 from ..database import get_db, get_events_db, get_logs_db
 from ..models.log_entry import LogEntry
 from ..models.user import User
@@ -31,6 +38,7 @@ from ..schemas.metadata import (
     MetadataTestResponse,
     MetadataUiPolicyResponse,
 )
+from ..services.events_router_engine import OpenRouterRateLimitManager
 from ..services.metadata_engine import (
     build_config_response,
     build_ui_policy_response,
@@ -92,6 +100,14 @@ async def save_config_file(
             detail=f"Invalid YAML syntax: {str(e)}"
         )
     
+    # Capture previous OpenRouter routing parameters before overwriting config
+    prev_or_cfg = getattr(settings.config, "openrouter", None) or getattr(
+        settings.config, "incidents_ollama", None
+    )
+    prev_model = openrouter_model(prev_or_cfg)
+    prev_base_url = openrouter_base_url(prev_or_cfg)
+    prev_api_key = openrouter_api_key(prev_or_cfg)
+
     # Save to file
     try:
         def _write():
@@ -100,7 +116,30 @@ async def save_config_file(
         await asyncio.to_thread(_write)
         
         # Reload settings
-        reload_settings()
+        reloaded = reload_settings()
+        new_or_cfg = getattr(reloaded.config, "openrouter", None) or getattr(
+            reloaded.config, "incidents_ollama", None
+        )
+        new_model = openrouter_model(new_or_cfg)
+        new_base_url = openrouter_base_url(new_or_cfg)
+        new_api_key = openrouter_api_key(new_or_cfg)
+
+        if (
+            prev_model != new_model
+            or prev_base_url != new_base_url
+            or prev_api_key != new_api_key
+        ):
+            if prev_model != new_model:
+                logger.info(
+                    "OpenRouter model changed in config (%s -> %s); resetting rate-limit cooldown.",
+                    prev_model,
+                    new_model,
+                )
+            else:
+                logger.info(
+                    "OpenRouter endpoint or credentials changed in config; resetting rate-limit cooldown."
+                )
+            OpenRouterRateLimitManager.reset()
         
         if restart:
             _trigger_application_restart(delay_seconds=0.5)

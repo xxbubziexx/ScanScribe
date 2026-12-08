@@ -103,6 +103,7 @@ export function SettingsPage() {
       setStatusBanner({ message: r.message, variant: r.restarting ? 'warning' : 'success' })
       setNeedsRestart(!r.restarting)
       void queryClient.invalidateQueries({ queryKey: ['settings-config'] })
+      void queryClient.invalidateQueries({ queryKey: ['events-rate-limit-status'] })
       addToast(r.restarting ? 'Configuration saved. Restarting ScanScribe…' : 'Configuration saved', r.restarting ? 'warning' : 'success')
       if (r.restarting) {
         window.setTimeout(() => window.location.reload(), 3500)

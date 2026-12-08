@@ -92,6 +92,7 @@ export interface RateLimitStatus {
   seconds_remaining: number
   reason: string | null
   limit_source: string | null
+  model?: string | null
   reset_time_formatted: string | null
 }
 

@@ -1251,4 +1251,203 @@ def test_pipeline_enriches_recent_spans_with_seq_label_and_policy_gated_rid():
         eng.dispose()
 
 
+def test_openrouter_rate_limit_clears_when_configured_model_changes(monkeypatch):
+    """Verify active rate-limit cooldown clears automatically when configured OpenRouter model changes."""
+    from app.config import get_settings, OpenRouterConfig, RateLimiterConfig
+    from app.services.events_router_engine import OpenRouterRateLimitManager
+
+    OpenRouterRateLimitManager.reset()
+    settings = get_settings()
+    or_cfg = OpenRouterConfig(model_name="nvidia/nemotron-3.5-super-vl:free")
+    monkeypatch.setattr(settings.config, "openrouter", or_cfg)
+    monkeypatch.setattr(
+        settings.config,
+        "rate_limiter",
+        RateLimiterConfig(enabled=True, auto_start_events_after_timeout=True),
+    )
+
+    try:
+        wait = OpenRouterRateLimitManager.record_429(
+            status_code=429,
+            headers={"retry-after": "120"},
+            body_text="Rate limit exceeded",
+            model="nvidia/nemotron-3.5-super-vl:free",
+        )
+        assert wait >= 119.0
+
+        is_limited, rem, _ = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_limited is True
+        assert rem > 100.0
+        status = OpenRouterRateLimitManager.get_status()
+        assert status["is_rate_limited"] is True
+        assert status["model"] == "nvidia/nemotron-3.5-super-vl:free"
+
+        # Switching to a different model clears the rate limit automatically
+        or_cfg.model_name = "google/gemini-2.5-flash"
+        is_limited_after, rem_after, reason_after = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_limited_after is False
+        assert rem_after == 0.0
+        assert reason_after == ""
+
+        status_after = OpenRouterRateLimitManager.get_status()
+        assert status_after["is_rate_limited"] is False
+        assert status_after["model"] is None
+        assert OpenRouterRateLimitManager._load_from_db() is None
+    finally:
+        OpenRouterRateLimitManager.reset()
+
+
+def test_openrouter_rate_limit_persisted_db_clears_after_restart_on_model_change(monkeypatch):
+    """Verify persisted DB cooldown (active or auto-start-paused) clears after restart when config model changes."""
+    import time
+    from app.config import get_settings, OpenRouterConfig, RateLimiterConfig
+    from app.database import init_db
+    from app.services.events_router_engine import OpenRouterRateLimitManager
+
+    init_db()
+    OpenRouterRateLimitManager.reset()
+    settings = get_settings()
+    or_cfg = OpenRouterConfig(model_name="model/a:free")
+    rl_cfg = RateLimiterConfig(enabled=True, auto_start_events_after_timeout=True)
+    monkeypatch.setattr(settings.config, "openrouter", or_cfg)
+    monkeypatch.setattr(settings.config, "rate_limiter", rl_cfg)
+
+    try:
+        # 1. Active cooldown persisted to DB, then process restarts (in-memory fields cleared)
+        OpenRouterRateLimitManager.record_429(
+            status_code=429,
+            headers={"retry-after": "300"},
+            body_text="Rate limit",
+            model="model/a:free",
+        )
+        OpenRouterRateLimitManager._cooldown_until = 0.0
+        OpenRouterRateLimitManager._cooldown_reason = ""
+        OpenRouterRateLimitManager._limit_source = ""
+        OpenRouterRateLimitManager._rate_limited_model = ""
+
+        # Same model after restart -> still rate limited from DB
+        is_limited, rem, _ = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_limited is True
+        assert rem > 250.0
+        assert OpenRouterRateLimitManager._rate_limited_model == "model/a:free"
+
+        # Simulate restart + edited config.yml pointing to a different model
+        OpenRouterRateLimitManager._cooldown_until = 0.0
+        OpenRouterRateLimitManager._cooldown_reason = ""
+        OpenRouterRateLimitManager._limit_source = ""
+        OpenRouterRateLimitManager._rate_limited_model = ""
+        or_cfg.model_name = "model/b:free"
+
+        is_limited_b, rem_b, _ = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_limited_b is False
+        assert rem_b == 0.0
+        assert OpenRouterRateLimitManager._load_from_db() is None
+
+        # 2. Expired DB cooldown with auto_start_events_after_timeout=False also clears on model change
+        rl_cfg.auto_start_events_after_timeout = False
+        or_cfg.model_name = "model/a:free"
+        OpenRouterRateLimitManager._save_to_db({
+            "is_rate_limited": True,
+            "cooldown_until": time.time() - 30.0,
+            "reason": "Expired 429",
+            "limit_source": "rate_limit_429",
+            "model": "model/a:free",
+        })
+
+        # Same model -> paused waiting restart/reset
+        is_paused, rem_paused, reason_paused = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_paused is True
+        assert rem_paused == 0.0
+        assert "Auto-start is disabled" in reason_paused
+
+        # Restart + different model -> clears paused state
+        OpenRouterRateLimitManager._cooldown_until = 0.0
+        OpenRouterRateLimitManager._cooldown_reason = ""
+        OpenRouterRateLimitManager._rate_limited_model = ""
+        or_cfg.model_name = "model/c:free"
+
+        is_limited_c, rem_c, reason_c = OpenRouterRateLimitManager.is_rate_limited()
+        assert is_limited_c is False
+        assert rem_c == 0.0
+        assert reason_c == ""
+        assert OpenRouterRateLimitManager._load_from_db() is None
+    finally:
+        OpenRouterRateLimitManager.reset()
+
+
+def test_settings_save_config_resets_rate_limit_on_openrouter_model_change():
+    """Verify POST /api/settings/config clears rate limit on OpenRouter model change but preserves on unrelated edits."""
+    import time
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from app.config import get_settings, reload_settings
+    from app.main import app
+    from app.models.user import User
+    from app.routes.auth import get_current_admin_user
+    from app.services.events_router_engine import OpenRouterRateLimitManager
+
+    settings = get_settings()
+    config_path = Path(settings.config_path)
+    original_content = config_path.read_text(encoding="utf-8") if config_path.exists() else None
+
+    mock_admin = User(id=1, username="adminuser", is_active=True, is_admin=True)
+    app.dependency_overrides[get_current_admin_user] = lambda: mock_admin
+    OpenRouterRateLimitManager.reset()
+
+    try:
+        client = TestClient(app)
+
+        # Initialize config with model A
+        res_init = client.post(
+            "/api/settings/config?restart=false",
+            json={"content": "model:\n  name: test-model\nopenrouter:\n  model_name: model/a:free\n"},
+        )
+        assert res_init.status_code == 200
+
+        # Trigger rate limit on model A
+        OpenRouterRateLimitManager.record_429(
+            status_code=429,
+            headers={"retry-after": "180"},
+            body_text="Rate limit",
+            model="model/a:free",
+        )
+        assert OpenRouterRateLimitManager.get_status()["is_rate_limited"] is True
+
+        # Saving an unrelated setting with same OpenRouter model preserves cooldown
+        res_same = client.post(
+            "/api/settings/config?restart=false",
+            json={"content": "model:\n  name: test-model-2\nopenrouter:\n  model_name: model/a:free\n"},
+        )
+        assert res_same.status_code == 200
+        assert OpenRouterRateLimitManager.get_status()["is_rate_limited"] is True
+
+        # Changing openrouter.model_name clears model-tagged cooldown immediately
+        res_changed = client.post(
+            "/api/settings/config?restart=false",
+            json={"content": "model:\n  name: test-model-2\nopenrouter:\n  model_name: model/b:free\n"},
+        )
+        assert res_changed.status_code == 200
+        assert OpenRouterRateLimitManager.get_status()["is_rate_limited"] is False
+
+        # Legacy untagged cooldown (_rate_limited_model == "") is also cleared when model changes via settings
+        OpenRouterRateLimitManager._cooldown_until = time.time() + 180.0
+        OpenRouterRateLimitManager._cooldown_reason = "Legacy untagged 429"
+        OpenRouterRateLimitManager._rate_limited_model = ""
+        assert OpenRouterRateLimitManager.get_status()["is_rate_limited"] is True
+
+        res_legacy = client.post(
+            "/api/settings/config?restart=false",
+            json={"content": "model:\n  name: test-model-2\nopenrouter:\n  model_name: model/c:free\n"},
+        )
+        assert res_legacy.status_code == 200
+        assert OpenRouterRateLimitManager.get_status()["is_rate_limited"] is False
+    finally:
+        app.dependency_overrides.clear()
+        OpenRouterRateLimitManager.reset()
+        if original_content is not None:
+            config_path.write_text(original_content, encoding="utf-8")
+        reload_settings()
+
+
+
 
