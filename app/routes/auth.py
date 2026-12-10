@@ -1,4 +1,5 @@
 """Authentication routes."""
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..models.event import SystemSetting
 from ..models.user import User
 from ..config import get_settings
 from ..utils.limiter import limiter
@@ -125,14 +127,48 @@ async def get_current_admin_user(
 MIN_PASSWORD_LENGTH = 8
 
 
+class RegistrationStatusResponse(BaseModel):
+    """Public registration and initial station claim status."""
+    claimed: bool
+    allow_public_registration: bool
+    can_register: bool
+    min_password_length: int
+
+
+def _allow_public_registration() -> bool:
+    cfg = getattr(get_settings().config, "auth", None)
+    return bool(getattr(cfg, "allow_public_registration", False))
+
+
+@router.get("/registration-status", response_model=RegistrationStatusResponse)
+def registration_status(db: Session = Depends(get_db)):
+    """Return whether the install has been claimed and whether /register is open."""
+    user_count = db.query(User).count()
+    claimed = user_count > 0
+    allow_public = _allow_public_registration()
+    return RegistrationStatusResponse(
+        claimed=claimed,
+        allow_public_registration=allow_public,
+        can_register=(not claimed) or allow_public,
+        min_password_length=MIN_PASSWORD_LENGTH,
+    )
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(user_data: UserCreate, db: Session = Depends(get_db)):
     """Register a new user.
 
-    The first account created in an empty database is granted administrator rights;
-    that is how a fresh install is claimed now that no credentials are seeded. Every
-    later registration is a normal non-admin account.
+    The first account created in an empty database is granted administrator rights.
+    Once claimed, public registration is closed unless auth.allow_public_registration
+    is enabled in config.yml.
     """
+    existing_count = db.query(User).count()
+    if existing_count > 0 and not _allow_public_registration():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is disabled. Ask an administrator to create your account.",
+        )
+
     if len(user_data.password) < MIN_PASSWORD_LENGTH:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -154,9 +190,7 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
         )
     
     hashed_password = get_password_hash(user_data.password)
-    # The first user created in the database is automatically granted admin privileges,
-    # which is what claims a fresh install now that no credentials are seeded.
-    is_first_user = db.query(User).count() == 0
+    is_first_user = existing_count == 0
 
     db_user = User(
         username=user_data.username,
@@ -167,6 +201,19 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
         last_seen_at=datetime.now(timezone.utc),
     )
     db.add(db_user)
+    if is_first_user:
+        existing_onboarding = (
+            db.query(SystemSetting)
+            .filter(SystemSetting.key == "onboarding_completed")
+            .first()
+        )
+        if not existing_onboarding:
+            db.add(
+                SystemSetting(
+                    key="onboarding_completed",
+                    value=json.dumps({"completed": False}),
+                )
+            )
     db.commit()
     db.refresh(db_user)
     return db_user

@@ -10,7 +10,7 @@ interface AuthState {
 }
 
 interface AuthContextValue extends AuthState {
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string, options?: { redirect?: boolean }) => Promise<UserResponse>
   logout: () => void
 }
 
@@ -43,7 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
   }, [])
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, options?: { redirect?: boolean }) => {
     const tokenData = await auth.login(username, password)
     localStorage.setItem('access_token', tokenData.access_token)
     localStorage.setItem('username', username)
@@ -52,7 +52,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('username', user.username)
 
     setState({ user, token: tokenData.access_token, isLoading: false })
-    navigate('/')
+    if (options?.redirect !== false) {
+      navigate('/')
+    }
+    return user
   }, [navigate])
 
   const logout = useCallback(() => {

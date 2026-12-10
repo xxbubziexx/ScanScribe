@@ -23,6 +23,7 @@ function titleForPath(pathname: string): string {
     '/settings': 'Settings',
     '/login': 'Sign in',
     '/register': 'Register',
+    '/onboarding': 'Setup Wizard',
   }
   return map[pathname] ?? 'ScanScribe'
 }

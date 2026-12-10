@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
+import { auth } from '@/lib/api'
 import { errorMessage } from '@/types/api'
 
 export function LoginPage() {
@@ -9,6 +11,14 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const regStatusQuery = useQuery({
+    queryKey: ['auth-registration-status'],
+    queryFn: () => auth.registrationStatus(),
+    retry: false,
+    staleTime: 30_000,
+  })
+  const canRegister = regStatusQuery.data?.can_register === true
 
   if (token) return <Navigate to="/" replace />
 
@@ -85,9 +95,11 @@ export function LoginPage() {
             </button>
           </form>
 
-          <p className="ss-auth-hint">
-            Don&apos;t have an account? <Link to="/register" className="ss-link-auth">Register</Link>
-          </p>
+          {canRegister && (
+            <p className="ss-auth-hint">
+              Don&apos;t have an account? <Link to="/register" className="ss-link-auth">Register</Link>
+            </p>
+          )}
         </div>
       </div>
     </div>

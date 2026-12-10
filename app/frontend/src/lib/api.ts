@@ -54,6 +54,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
+export interface RegistrationStatus {
+  claimed: boolean
+  allow_public_registration: boolean
+  can_register: boolean
+  min_password_length: number
+}
+
 export const auth = {
   /**
    * POST /api/auth/login — OAuth2PasswordRequestForm (form-encoded, not JSON).
@@ -78,6 +85,13 @@ export const auth = {
       body: JSON.stringify({ username, email, password }),
       auth: false,
     })
+  },
+
+  /**
+   * GET /api/auth/registration-status — returns whether install is claimed and registration is open.
+   */
+  registrationStatus(): Promise<RegistrationStatus> {
+    return request<RegistrationStatus>('/api/auth/registration-status', { auth: false })
   },
 
   /**

@@ -89,7 +89,17 @@ class TranscriptionEngine:
                 return str(alt_rel)
             return "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
 
-        # 4. Default Whisper small -> local or openai/whisper-small
+        # 4. Default Whisper small.en -> local or openai/whisper-small.en
+        if self.model_name == "whisper-small.en":
+            alt_local = Path(self.config.model.path) / "whisper-small.en"
+            if alt_local.exists():
+                return str(alt_local)
+            alt_rel = Path("models") / "whisper-small.en"
+            if alt_rel.exists():
+                return str(alt_rel)
+            return "openai/whisper-small.en"
+
+        # 4b. Legacy Whisper small -> local or openai/whisper-small
         if self.model_name == "whisper-small":
             alt_local = Path(self.config.model.path) / "whisper-small"
             if alt_local.exists():

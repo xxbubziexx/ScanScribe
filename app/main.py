@@ -17,7 +17,7 @@ from .database import SessionLocal, init_db
 from .models.user import User
 from .bootstrap_admin import ensure_default_admin
 from .utils.limiter import limiter
-from .routes import auth_router, settings_router, logs_router, maintenance_router, watcher_router, upload_router, users_router, transcriptions_router, chat_router, notifications_router
+from .routes import auth_router, settings_router, logs_router, maintenance_router, watcher_router, upload_router, users_router, transcriptions_router, chat_router, notifications_router, onboarding_router
 from .routes.insights import router as insights_router
 from .routes.events import router as events_router
 
@@ -228,6 +228,7 @@ app.include_router(insights_router)
 app.include_router(chat_router)
 app.include_router(events_router)
 app.include_router(notifications_router)
+app.include_router(onboarding_router)
 
 
 
@@ -265,7 +266,12 @@ def root():
         logger.warning("Could not determine first-run state on '/': %s", exc)
         claimed = True
 
-    return RedirectResponse(url="/app/" if claimed else "/app/register", status_code=307)
+    return RedirectResponse(url="/app/" if claimed else "/app/onboarding", status_code=307)
+
+
+@app.get("/onboarding", include_in_schema=False)
+def legacy_onboarding_redirect():
+    return _redirect_to_app("/onboarding")
 
 
 @app.get("/login", include_in_schema=False)

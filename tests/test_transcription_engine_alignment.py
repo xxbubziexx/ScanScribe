@@ -75,7 +75,11 @@ def test_component_wise_processor_fallback():
 
 
 def test_default_model_config_and_target_resolution(tmp_path):
+    from app.config import EventsPipelineConfig
+    from app.services.ner_service import _resolve_ner_target
+
     assert ModelConfig().name == "scanscribe-public-safety-radio-v1.0.0"
+    assert EventsPipelineConfig().ner_model_path == "./models/incident_NER_public-safety_v1.0.0"
 
     engine = TranscriptionEngine()
     engine.model_name = "scanscribe-public-safety-radio-v1.0.0"
@@ -84,7 +88,22 @@ def test_default_model_config_and_target_resolution(tmp_path):
     with patch("app.services.transcription_engine.Path.exists", return_value=False):
         assert engine._resolve_model_target() == "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
 
+    engine.model_name = "whisper-small.en-police-radio"
+    engine.model_path = tmp_path / "whisper-small.en-police-radio"
+    with patch("app.services.transcription_engine.Path.exists", return_value=False):
+        assert engine._resolve_model_target() == "sepiaapps/whisper-small.en-police-radio"
+
+    engine.model_name = "whisper-small.en"
+    engine.model_path = tmp_path / "whisper-small.en"
+    with patch("app.services.transcription_engine.Path.exists", return_value=False):
+        assert engine._resolve_model_target() == "openai/whisper-small.en"
+
     engine.model_name = "whisper-small"
     engine.model_path = tmp_path / "whisper-small"
     with patch("app.services.transcription_engine.Path.exists", return_value=False):
         assert engine._resolve_model_target() == "openai/whisper-small"
+
+    with patch("app.services.ner_service.Path.is_dir", return_value=False), \
+         patch("app.services.ner_service.Path.exists", return_value=False):
+        assert _resolve_ner_target("./models/incident_NER_public-safety_v1.0.0") == "xxbubziexx/incident_NER_public-safety_v1.0.0"
+        assert _resolve_ner_target("./models/incident_ner_v1") == "xxbubziexx/incident_ner_v1"

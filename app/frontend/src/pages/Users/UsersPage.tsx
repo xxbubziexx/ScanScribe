@@ -73,6 +73,12 @@ export function UsersPage() {
 
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [showAddForm, setShowAddForm] = useState(false)
+  const [newUsername, setNewUsername] = useState('')
+  const [newEmail, setNewEmail] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newIsAdmin, setNewIsAdmin] = useState(false)
+  const [createError, setCreateError] = useState('')
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(searchInput), 400)
@@ -136,6 +142,31 @@ export function UsersPage() {
     onError: (e: unknown) => addToast(errorMessage(e, 'Delete failed'), 'error'),
   })
 
+  const createMut = useMutation({
+    mutationFn: () =>
+      usersApi.create({
+        username: newUsername.trim(),
+        email: newEmail.trim(),
+        password: newPassword,
+        is_admin: newIsAdmin,
+      }),
+    onSuccess: (created) => {
+      addToast(`Created user ${created.username}`, 'success')
+      setNewUsername('')
+      setNewEmail('')
+      setNewPassword('')
+      setNewIsAdmin(false)
+      setCreateError('')
+      setShowAddForm(false)
+      invalidate()
+    },
+    onError: (e: unknown) => {
+      const msg = errorMessage(e, 'Failed to create user')
+      setCreateError(msg)
+      addToast(msg, 'error')
+    },
+  })
+
   if (!isAdmin) {
     return (
       <div className="flex h-64 items-center justify-center rounded-xl border border-white/10">
@@ -148,8 +179,115 @@ export function UsersPage() {
 
   return (
     <div className="ss-db-page">
-      <h1 className="ss-db-title">Users</h1>
-      <p className="mb-4 text-sm text-gray-500">Manage accounts and admin roles.</p>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="ss-db-title">Users</h1>
+          <p className="text-sm text-gray-500">Manage accounts and admin roles.</p>
+        </div>
+        <button
+          type="button"
+          className="ss-btn-primary text-xs"
+          onClick={() => {
+            setCreateError('')
+            setShowAddForm((prev) => !prev)
+          }}
+        >
+          {showAddForm ? 'Cancel' : '+ Add User'}
+        </button>
+      </div>
+
+      {showAddForm && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            setCreateError('')
+            createMut.mutate()
+          }}
+          className="mb-5 rounded-xl border border-white/10 bg-[#141722] p-4"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">Create User Account</h2>
+            <span className="text-xs text-gray-500">Minimum 8-character password</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="ss-form-label" htmlFor="new-user-username">
+                Username
+              </label>
+              <input
+                id="new-user-username"
+                type="text"
+                required
+                minLength={2}
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                className="ss-input"
+                placeholder="operator"
+              />
+            </div>
+            <div>
+              <label className="ss-form-label" htmlFor="new-user-email">
+                Email
+              </label>
+              <input
+                id="new-user-email"
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="ss-input"
+                placeholder="operator@example.com"
+              />
+            </div>
+            <div>
+              <label className="ss-form-label" htmlFor="new-user-password">
+                Password
+              </label>
+              <input
+                id="new-user-password"
+                type="password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="ss-input"
+                placeholder="At least 8 chars"
+              />
+            </div>
+            <div>
+              <label className="ss-form-label" htmlFor="new-user-role">
+                Role
+              </label>
+              <select
+                id="new-user-role"
+                value={newIsAdmin ? 'admin' : 'user'}
+                onChange={(e) => setNewIsAdmin(e.target.value === 'admin')}
+                className="ss-input"
+              >
+                <option value="user">Standard User (Read / Upload / Intel)</option>
+                <option value="admin">Administrator (Full Access)</option>
+              </select>
+            </div>
+          </div>
+          {createError && <p className="ss-form-error mt-3">{createError}</p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              className="ss-btn-ghost text-xs"
+              onClick={() => setShowAddForm(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={createMut.isPending}
+              className="ss-btn-primary text-xs"
+            >
+              {createMut.isPending ? 'Creating…' : 'Create User'}
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="ss-db-filters">
         <div className="min-w-0 flex-1">

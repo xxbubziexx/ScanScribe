@@ -13,7 +13,7 @@ PORT="${PORT:-8000}"
 MODEL="${MODEL:-}"
 AUTOSTART="${AUTOSTART:-true}"
 CUSTOM_MODEL_URL="${CUSTOM_MODEL_URL:-}"
-NER_MODEL="${NER_MODEL:-xxbubziexx/incident_ner_v1}"
+NER_MODEL="${NER_MODEL:-xxbubziexx/incident_NER_public-safety_v1.0.0}"
 OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 BRANCH="${BRANCH:-main}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-false}"
@@ -117,11 +117,20 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
   # 4. Whisper Model
   echo "4. Whisper Speech-to-Text Model:"
   echo "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)"
-  echo "   [2] openai/whisper-small                              (Default Whisper Small)"
-  MODEL_CHOICE=$(prompt_user "   Choose model [1-2]" "1" "xxbubziexx/scanscribe-public-safety-radio-v1.0.0")
+  echo "   [2] sepiaapps/whisper-small.en-police-radio           (Police Radio Fine-Tune)"
+  echo "   [3] openai/whisper-small.en                           (OpenAI Whisper Small English)"
+  MODEL_CHOICE=$(prompt_user "   Choose model [1-3]" "1" "xxbubziexx/scanscribe-public-safety-radio-v1.0.0")
 
   case "$MODEL_CHOICE" in
-    2|whisper-small|openai/whisper-small)
+    2|whisper-small.en-police-radio|sepiaapps/whisper-small.en-police-radio)
+      MODEL="whisper-small.en-police-radio"
+      CUSTOM_MODEL_URL="sepiaapps/whisper-small.en-police-radio"
+      ;;
+    3|whisper-small.en|openai/whisper-small.en)
+      MODEL="whisper-small.en"
+      CUSTOM_MODEL_URL="openai/whisper-small.en"
+      ;;
+    whisper-small|openai/whisper-small)
       MODEL="whisper-small"
       CUSTOM_MODEL_URL="openai/whisper-small"
       ;;
@@ -134,19 +143,23 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
 
   # 5. Incident NER Model
   echo "5. Public Safety Incident Entity Extraction (NER):"
-  echo "   [1] xxbubziexx/incident_ner_v1  (Recommended Default: Unit, Address, Call Type Extraction)"
-  echo "   [2] Custom Hugging Face model ID or path"
-  echo "   [3] None (Disable NER)"
-  NER_CHOICE=$(prompt_user "   Choose NER option [1-3]" "1" "xxbubziexx/incident_ner_v1")
+  echo "   [1] xxbubziexx/incident_NER_public-safety_v1.0.0  (Recommended Default: Multi-Task ModernBERT NER)"
+  echo "   [2] xxbubziexx/incident_ner_v1                    (Legacy BERT NER)"
+  echo "   [3] Custom Hugging Face model ID or path"
+  echo "   [4] None (Disable NER)"
+  NER_CHOICE=$(prompt_user "   Choose NER option [1-4]" "1" "xxbubziexx/incident_NER_public-safety_v1.0.0")
 
   case "$NER_CHOICE" in
     1)
-      NER_MODEL="xxbubziexx/incident_ner_v1"
+      NER_MODEL="xxbubziexx/incident_NER_public-safety_v1.0.0"
       ;;
     2)
-      NER_MODEL=$(prompt_user "   Enter NER model repository ID or path" "xxbubziexx/incident_ner_v1")
+      NER_MODEL="xxbubziexx/incident_ner_v1"
       ;;
     3)
+      NER_MODEL=$(prompt_user "   Enter NER model repository ID or path" "xxbubziexx/incident_NER_public-safety_v1.0.0")
+      ;;
+    4)
       NER_MODEL=""
       ;;
     *)
@@ -203,6 +216,14 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
 else
   # Non-interactive defaults
   case "${MODEL:-}" in
+    whisper-small.en-police-radio|sepiaapps/whisper-small.en-police-radio)
+      MODEL="whisper-small.en-police-radio"
+      CUSTOM_MODEL_URL="sepiaapps/whisper-small.en-police-radio"
+      ;;
+    whisper-small.en|openai/whisper-small.en)
+      MODEL="whisper-small.en"
+      CUSTOM_MODEL_URL="openai/whisper-small.en"
+      ;;
     whisper-small|openai/whisper-small)
       MODEL="whisper-small"
       CUSTOM_MODEL_URL="openai/whisper-small"
@@ -537,7 +558,7 @@ EOF
   if [ ! -f "$INSTALL_DIR/config.yml" ]; then
     cp "$INSTALL_DIR/config.yml.example" "$INSTALL_DIR/config.yml"
     sed -i "s/name: scanscribe-public-safety-radio-v1\.0\.0/name: $MODEL/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
-    sed -i "s/device: cuda/device: $MODE/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
+    sed -i -E "s/^([[:space:]]*device:[[:space:]]*)(cpu|cuda)/\1$MODE/" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     sed -i "s/port: 8000/port: $PORT/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     sed -i "s/workers: [0-9]*/workers: $WORKERS/g" "$INSTALL_DIR/config.yml" 2>/dev/null || true
     if [ -n "$OPENROUTER_API_KEY" ]; then
@@ -557,6 +578,7 @@ EOF
   echo "      ScanScribe Docker Stack Deployed Successfully!        "
   echo "============================================================"
   echo "  Dashboard URL     : http://localhost:$PORT"
+  echo "  First-Time Setup  : Open the URL above and register your first account (granted admin automatically)."
   echo "  Container Name    : scanscribe"
   echo "  Compose Directory : $INSTALL_DIR"
   echo ""
@@ -606,7 +628,7 @@ fi
 
 if [ -f "$INSTALL_DIR/pyproject.toml" ]; then
   echo "    Registering ScanScribe package in virtual environment..."
-  "$UV_CMD" pip install -e "$INSTALL_DIR" --python "$VENV_PY"
+  "$UV_CMD" pip install --no-deps -e "$INSTALL_DIR" --python "$VENV_PY"
 fi
 
 # Explicit safety guarantee: Ensure core web runtime is present
@@ -641,6 +663,10 @@ MODEL_DIR="$INSTALL_DIR/models/$MODEL"
 if [ ! -d "$MODEL_DIR" ] || [ -z "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
   if [ -n "$CUSTOM_MODEL_URL" ]; then
     HF_REPO="$CUSTOM_MODEL_URL"
+  elif [ "$MODEL" = "whisper-small.en-police-radio" ]; then
+    HF_REPO="sepiaapps/whisper-small.en-police-radio"
+  elif [ "$MODEL" = "whisper-small.en" ]; then
+    HF_REPO="openai/whisper-small.en"
   elif [ "$MODEL" = "whisper-small" ]; then
     HF_REPO="openai/whisper-small"
   else
@@ -808,6 +834,10 @@ else
   "$BIN_DIR/scanscribe" start --port "$PORT"
 fi
 
+echo ""
+echo "First-Time Web Setup:"
+echo "  URL : http://localhost:$PORT"
+echo "  Open the URL above and register your first account - it is granted administrator privileges automatically."
 echo ""
 echo "Commands:"
 echo "  scanscribe status    - Check health and status"

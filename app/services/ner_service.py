@@ -88,7 +88,7 @@ def _looks_like_hf_repo_id(model_path: str) -> bool:
 
 def _resolve_ner_target(model_path: str) -> str:
     """Resolve NER model load target from local directory or Hugging Face Hub."""
-    raw = (model_path or "").strip() or "./models/incident_ner_v1"
+    raw = (model_path or "").strip() or "./models/incident_NER_public-safety_v1.0.0"
     direct = Path(raw)
 
     # 1. Exact configured directory path
@@ -115,7 +115,9 @@ def _resolve_ner_target(model_path: str) -> str:
     if _looks_like_hf_repo_id(raw) and not direct.exists():
         return raw
 
-    # 5. Default HF Hub fallback only when the default v1 model name was configured
+    # 5. Default HF Hub fallback only when a known shipped model folder name was configured
+    if folder_name == "incident_NER_public-safety_v1.0.0":
+        return "xxbubziexx/incident_NER_public-safety_v1.0.0"
     if folder_name == "incident_ner_v1":
         return "xxbubziexx/incident_ner_v1"
 

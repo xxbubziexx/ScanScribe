@@ -1,6 +1,6 @@
 import './configureMonaco'
 import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Editor from '@monaco-editor/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
@@ -291,6 +291,12 @@ export function SettingsPage() {
             </button>
           )
         })}
+        <Link
+          to="/onboarding"
+          className="ml-auto rounded-sm border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-indigo-500/50 hover:text-white"
+        >
+          Run Setup Wizard
+        </Link>
       </div>
 
       {activeTab === 'config' && (

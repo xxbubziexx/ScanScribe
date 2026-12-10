@@ -121,17 +121,22 @@ describe('TimeRangePicker component', () => {
 
     await user.click(screen.getByRole('button', { name: /today/i }))
 
-    // Click day 5 then day 10
-    const day5 = screen.getByRole('button', { name: new RegExp(new Date(2026, 9, 5).toDateString(), 'i') })
-    const day10 = screen.getByRole('button', { name: new RegExp(new Date(2026, 9, 10).toDateString(), 'i') })
-    await user.click(day5)
-    await user.click(day10)
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth()
+    const startDay = 1
+    const endDay = Math.min(now.getDate(), 10)
+
+    const dayA = screen.getByRole('button', { name: new RegExp(new Date(year, month, startDay).toDateString(), 'i') })
+    const dayB = screen.getByRole('button', { name: new RegExp(new Date(year, month, endDay).toDateString(), 'i') })
+    await user.click(dayA)
+    await user.click(dayB)
 
     expect(handleChange).toHaveBeenCalled()
     const lastCall = handleChange.mock.calls[handleChange.mock.calls.length - 1][0]
     expect(lastCall.kind).toBe('absolute')
-    expect(lastCall.from.getDate()).toBe(5)
-    expect(lastCall.to.getDate()).toBe(10)
+    expect(lastCall.from.getDate()).toBe(startDay)
+    expect(lastCall.to.getDate()).toBe(endDay)
   })
 })
 
@@ -182,13 +187,20 @@ describe('DatabaseDateRangePicker component', () => {
 
     await user.click(screen.getByRole('button', { name: /date range/i }))
 
-    // Click day 3 then day 8
-    const day3 = screen.getByRole('button', { name: new RegExp(new Date(2026, 9, 3).toDateString(), 'i') })
-    const day8 = screen.getByRole('button', { name: new RegExp(new Date(2026, 9, 8).toDateString(), 'i') })
-    await user.click(day3)
-    await user.click(day8)
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth()
+    const startDay = 1
+    const endDay = Math.min(now.getDate(), 8)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const isoPrefix = `${year}-${pad(month + 1)}`
 
-    expect(handleChange).toHaveBeenCalledWith('2026-10-03', '2026-10-08')
+    const dayA = screen.getByRole('button', { name: new RegExp(new Date(year, month, startDay).toDateString(), 'i') })
+    const dayB = screen.getByRole('button', { name: new RegExp(new Date(year, month, endDay).toDateString(), 'i') })
+    await user.click(dayA)
+    await user.click(dayB)
+
+    expect(handleChange).toHaveBeenCalledWith(`${isoPrefix}-${pad(startDay)}`, `${isoPrefix}-${pad(endDay)}`)
   })
 })
 

@@ -3,13 +3,19 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.user import User
-from .auth import get_current_active_user
+from .auth import (
+    MIN_PASSWORD_LENGTH,
+    get_current_active_user,
+    get_password_hash,
+    get_user_by_email,
+    get_user_by_username,
+)
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 logger = logging.getLogger(__name__)
@@ -42,6 +48,77 @@ class UserActionResponse(BaseModel):
 
     message: str
     is_active: Optional[bool] = None
+
+
+class AdminUserCreate(BaseModel):
+    """Admin-initiated user creation payload."""
+    username: str
+    email: EmailStr
+    password: str
+    is_admin: bool = False
+
+
+@router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def create_user(
+    payload: AdminUserCreate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    """Create a new user account (admin only)."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    username = payload.username.strip()
+    if len(username) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username must be at least 2 characters",
+        )
+    if len(payload.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters",
+        )
+    if get_user_by_username(db, username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username already registered",
+        )
+    email = str(payload.email).strip()
+    if get_user_by_email(db, email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        )
+
+    db_user = User(
+        username=username,
+        email=email,
+        hashed_password=get_password_hash(payload.password),
+        is_active=True,
+        is_admin=bool(payload.is_admin),
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+
+    logger.info(
+        "User %s created (admin=%s) by %s",
+        db_user.username,
+        db_user.is_admin,
+        current_user.username,
+    )
+
+    return UserResponse(
+        id=db_user.id,
+        username=db_user.username,
+        email=db_user.email,
+        is_active=db_user.is_active,
+        is_admin=db_user.is_admin,
+        created_at=_format_iso(db_user.created_at) or "",
+        last_seen_at=_format_iso(db_user.last_seen_at),
+    )
 
 
 @router.get("/list", response_model=List[UserResponse])

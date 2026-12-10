@@ -4,6 +4,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { LoginPage } from '@/pages/Login/LoginPage'
 import { RegisterPage } from '@/pages/Register/RegisterPage'
+import { OnboardingPage } from '@/pages/Onboarding/OnboardingPage'
 import { CommandCenterPage } from '@/pages/CommandCenter/CommandCenterPage'
 import { DashboardPage } from '@/pages/Dashboard/DashboardPage'
 import { InsightsPage } from '@/pages/Insights/InsightsPage'
@@ -50,9 +51,10 @@ export default function App() {
     <AuthProvider>
       <DocumentTitle />
       <Routes>
-        {/* Public */}
+        {/* Public / Onboarding */}
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/onboarding" element={<OnboardingPage />} />
 
         {/* Protected — all children share the AppLayout shell */}
         <Route element={<AppLayout />}>

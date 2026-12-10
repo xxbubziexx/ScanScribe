@@ -2,15 +2,22 @@
 # Copy to config.yml and edit before starting.
 # Restart the container to apply changes.
 #
-# First-time admin setup (set these as environment variables, not here):
-#   SCANSCRIBE_DEFAULT_ADMIN_PASSWORD — if set on empty DB, creates an admin user on startup
-#   SCANSCRIBE_DEFAULT_ADMIN_USERNAME (optional, default: admin)
-#   SCANSCRIBE_DEFAULT_ADMIN_EMAIL    (optional, default: admin@localhost)
-# If unset, the first user to register via /register becomes admin.
+# First-time admin setup:
+#   No default credentials are seeded. Open the web UI and register the first
+#   account via /register; it is granted administrator privileges automatically.
+
+# ==================== AUTHENTICATION ====================
+auth:
+  # Keep false so public registration closes automatically after the first admin claims the install.
+  # Set true only if you intentionally want visitors to self-register non-admin accounts.
+  allow_public_registration: false
 
 # ==================== MODEL SETTINGS ====================
 model:
-  # Whisper model folder name (scanscribe-public-safety-radio-v1.0.0 or whisper-small)
+  # Whisper model folder name:
+  #   - scanscribe-public-safety-radio-v1.0.0 (xxbubziexx/scanscribe-public-safety-radio-v1.0.0, default)
+  #   - whisper-small.en-police-radio         (sepiaapps/whisper-small.en-police-radio)
+  #   - whisper-small.en                      (openai/whisper-small.en)
   name: scanscribe-public-safety-radio-v1.0.0
   # Model directory path (/app/models in Docker, or local ./models path in native mode)
   path: /app/models
@@ -85,9 +92,10 @@ events_pipeline:
   enabled: true
   # Run NER + span/entity extraction only, never call the LLM router (saves tokens / reduces noise)
   ner_only: false
-  # Path to NER model folder or Hugging Face repo: Multi-Task ModernBERT (./models/incident_modernbert_multitask),
-  # single-task ModernBERT, or legacy BERT (./models/incident_ner_v1 / xxbubziexx/incident_ner_v1)
-  ner_model_path: "./models/incident_ner_v1"
+  # Path to NER model folder or Hugging Face repo:
+  #   - ./models/incident_NER_public-safety_v1.0.0 (xxbubziexx/incident_NER_public-safety_v1.0.0, default)
+  #   - ./models/incident_ner_v1                   (xxbubziexx/incident_ner_v1, legacy)
+  ner_model_path: "./models/incident_NER_public-safety_v1.0.0"
   # Strip commas from span text before NER (recommended: true)
   ner_strip_commas: true
   # Minimum NER confidence to keep an entity (0.0 = disabled)

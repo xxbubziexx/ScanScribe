@@ -405,7 +405,7 @@ class EventsPipelineConfig(BaseModel):
     # Hardware compute device for NER model ('cpu', 'cuda', or None to inherit from model.device)
     ner_device: Optional[str] = None
     # Path to NER model folder (contains model.safetensors, config.json, tokenizer)
-    ner_model_path: str = "./models/incident_ner_v1"
+    ner_model_path: str = "./models/incident_NER_public-safety_v1.0.0"
     # Strip ASCII commas from span text before NER only. false = revert to raw transcript for NER
     ner_strip_commas: bool = True
     # Minimum per-span confidence score (0.0–1.0) to keep an NER entity. 0.0 = disabled.
@@ -460,8 +460,14 @@ class AdvancedConfig(BaseModel):
     chunk_stride_s: int = 5   # Overlap between chunks
 
 
+class AuthConfig(BaseModel):
+    """Authentication and user registration configuration."""
+    allow_public_registration: bool = False
+
+
 class Config(BaseModel):
     """Main configuration."""
+    auth: AuthConfig = AuthConfig()
     model: ModelConfig = ModelConfig()
     watcher: WatcherConfig = WatcherConfig()
     watchdog_client: WatchdogClientConfig = WatchdogClientConfig()
@@ -523,8 +529,6 @@ class Settings:
             raise
         
         # Security settings from environment variables (not in config.yml)
-        # Bootstrap admin (empty DB only): SCANSCRIBE_DEFAULT_ADMIN_PASSWORD,
-        # SCANSCRIBE_DEFAULT_ADMIN_USERNAME (default admin), SCANSCRIBE_DEFAULT_ADMIN_EMAIL (default admin@localhost)
         self.secret_key = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
         self.access_token_expire_minutes = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
         self.algorithm = "HS256"

@@ -9,6 +9,7 @@ from .users import router as users_router
 from .transcriptions import router as transcriptions_router
 from .chat import router as chat_router
 from .notifications import router as notifications_router
+from .onboarding import router as onboarding_router
 
 __all__ = [
     "auth_router",
@@ -21,5 +22,6 @@ __all__ = [
     "transcriptions_router",
     "chat_router",
     "notifications_router",
+    "onboarding_router",
 ]
 

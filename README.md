@@ -157,6 +157,8 @@ cd ScanScribe
 - [x] Installs the cross-platform `scanscribe` CLI command into your PATH.
 - [x] Registers an automated silent background task at Windows logon or Linux systemd user service.
 
+> **First-Time Web Setup:** No default administrator credentials are seeded. After starting ScanScribe, open the web UI (`http://localhost:8000`) and register the first account — it is granted administrator privileges automatically.
+
 ---
 
 ## Service Management & CLI Palette
@@ -251,11 +253,12 @@ If your radio scanner is connected to a dedicated receiver PC, use the companion
 | `SECRET_KEY` | Cryptographic secret for signing JWT auth tokens | *(Auto-generated)* |
 | `TZ` | Server local timezone (e.g. `America/Chicago`, `UTC`) | `America/Chicago` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | User login session lifetime in minutes | `1440` (24h) |
-| `SCANSCRIBE_DEFAULT_ADMIN_PASSWORD` | Password for the initial administrator account | `admin` |
 | `OPENROUTER_API_KEY` | API key for OpenRouter LLM routing | *(Optional)* |
 | `OPENROUTER_BASE_URL` | Endpoint root for OpenRouter | `https://openrouter.ai/api/v1` |
-| `OPENROUTER_MODEL` | Default model identifier for events routing | `openrouter/free` |
+| `OPENROUTER_MODEL` | Default model identifier for events routing | `google/gemini-2.5-flash` |
 | `GEOCODE_PROVIDER` | Geocoding service (`nominatim`, `google`, `mapbox`) | `nominatim` |
+
+*No default admin credentials are seeded in `.env`; the first account registered via the web UI is granted administrator rights automatically.*
 
 ### Key Settings in `config.yml`
 
@@ -275,7 +278,7 @@ events_pipeline:
 # LLM Routing
 openrouter:
   api_key: ""                            # Or specify in .env
-  model_name: "openrouter/free"          # e.g. google/gemini-2.5-flash
+  model_name: "google/gemini-2.5-flash"  # e.g. google/gemini-2.5-flash or nvidia/nemotron-3.5-super-vl:free
 
 # Landmark Aliases (Local Slang Resolution)
 landmarks:
@@ -291,13 +294,17 @@ storage:
 
 ## Containerized Deployment (Docker)
 
-ScanScribe also supports isolated container deployment with Docker & Docker Compose:
+ScanScribe also supports isolated container deployment with Docker & Docker Compose (run from the repository root):
 
 ```bash
-cd docker
-docker compose -f docker-compose.cpu.yml up -d --build
-# Or for NVIDIA GPU:
-docker compose -f docker-compose.gpu.yml up -d --build
+# Copy compose profile (CPU or GPU) and starter config from repo root:
+cp docker/docker-compose.cpu.example docker-compose.yml
+# Or for NVIDIA GPU: cp docker/docker-compose.gpu.example docker-compose.yml
+cp config.yml.example config.yml
+cp .env.example .env
+
+# Build and start container stack:
+docker compose up -d --build
 ```
 
 For complete instructions on Docker environment setup, GPU drivers, and volume mappings, see the [Docker Guide](docker/README.md).
@@ -325,7 +332,8 @@ cd ScanScribe
 
 # Install dev dependencies with uv
 uv venv
-uv pip install -r requirements.txt -e . "pytest>=8.3.0" "pytest-asyncio>=0.24.0"
+uv pip install -r requirements.txt
+uv pip install --no-deps -e . "pytest>=8.3.0" "pytest-asyncio>=0.24.0"
 
 # Run test suite
 pytest

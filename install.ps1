@@ -154,11 +154,20 @@ if ($isInteractive) {
     # 4. Whisper Model
     Write-Host "4. Whisper Speech-to-Text Model:" -ForegroundColor White
     Write-Host "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)" -ForegroundColor Green
-    Write-Host "   [2] openai/whisper-small                              (Default Whisper Small)"
-    $modelChoice = Prompt-Setting -PromptText "   Choose model [1-2]" -DefaultVal "1" -DefaultHint "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+    Write-Host "   [2] sepiaapps/whisper-small.en-police-radio           (Police Radio Fine-Tune)"
+    Write-Host "   [3] openai/whisper-small.en                           (OpenAI Whisper Small English)"
+    $modelChoice = Prompt-Setting -PromptText "   Choose model [1-3]" -DefaultVal "1" -DefaultHint "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
 
     switch ($modelChoice.ToLower()) {
-        { $_ -in "2", "whisper-small", "openai/whisper-small" } {
+        { $_ -in "2", "whisper-small.en-police-radio", "sepiaapps/whisper-small.en-police-radio" } {
+            $Model = "whisper-small.en-police-radio"
+            $CustomModelUrl = "sepiaapps/whisper-small.en-police-radio"
+        }
+        { $_ -in "3", "whisper-small.en", "openai/whisper-small.en" } {
+            $Model = "whisper-small.en"
+            $CustomModelUrl = "openai/whisper-small.en"
+        }
+        { $_ -in "whisper-small", "openai/whisper-small" } {
             $Model = "whisper-small"
             $CustomModelUrl = "openai/whisper-small"
         }
@@ -174,19 +183,23 @@ if ($isInteractive) {
 
     # 5. Incident NER Model
     Write-Host "5. Public Safety Incident Entity Extraction (NER):" -ForegroundColor White
-    Write-Host "   [1] xxbubziexx/incident_ner_v1  (Recommended Default: Unit, Address, Call Type Extraction)" -ForegroundColor Green
-    Write-Host "   [2] Custom Hugging Face model ID or path"
-    Write-Host "   [3] None (Disable NER)"
-    $nerChoice = Prompt-Setting -PromptText "   Choose NER option [1-3]" -DefaultVal "1" -DefaultHint "xxbubziexx/incident_ner_v1"
+    Write-Host "   [1] xxbubziexx/incident_NER_public-safety_v1.0.0  (Recommended Default: Multi-Task ModernBERT NER)" -ForegroundColor Green
+    Write-Host "   [2] xxbubziexx/incident_ner_v1                    (Legacy BERT NER)"
+    Write-Host "   [3] Custom Hugging Face model ID or path"
+    Write-Host "   [4] None (Disable NER)"
+    $nerChoice = Prompt-Setting -PromptText "   Choose NER option [1-4]" -DefaultVal "1" -DefaultHint "xxbubziexx/incident_NER_public-safety_v1.0.0"
 
     switch ($nerChoice) {
         "1" {
-            $NerModel = "xxbubziexx/incident_ner_v1"
+            $NerModel = "xxbubziexx/incident_NER_public-safety_v1.0.0"
         }
         "2" {
-            $NerModel = Prompt-Setting -PromptText "   Enter NER model repository ID or path" -DefaultVal "xxbubziexx/incident_ner_v1"
+            $NerModel = "xxbubziexx/incident_ner_v1"
         }
         "3" {
+            $NerModel = Prompt-Setting -PromptText "   Enter NER model repository ID or path" -DefaultVal "xxbubziexx/incident_NER_public-safety_v1.0.0"
+        }
+        "4" {
             $NerModel = ""
         }
         default {
@@ -260,14 +273,25 @@ if ($isInteractive) {
 } else {
     # Non-interactive fallback
     if (-not $Mode) { $Mode = $recommendedMode }
-    if ($Model -and ($Model.ToLower() -in "whisper-small", "openai/whisper-small")) {
-        $Model = "whisper-small"
-        $CustomModelUrl = "openai/whisper-small"
-    } else {
-        $Model = "scanscribe-public-safety-radio-v1.0.0"
-        $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+    switch ($Model.ToLower()) {
+        { $_ -in "whisper-small.en-police-radio", "sepiaapps/whisper-small.en-police-radio" } {
+            $Model = "whisper-small.en-police-radio"
+            $CustomModelUrl = "sepiaapps/whisper-small.en-police-radio"
+        }
+        { $_ -in "whisper-small.en", "openai/whisper-small.en" } {
+            $Model = "whisper-small.en"
+            $CustomModelUrl = "openai/whisper-small.en"
+        }
+        { $_ -in "whisper-small", "openai/whisper-small" } {
+            $Model = "whisper-small"
+            $CustomModelUrl = "openai/whisper-small"
+        }
+        default {
+            $Model = "scanscribe-public-safety-radio-v1.0.0"
+            $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+        }
     }
-    if (-not $NerModel) { $NerModel = "xxbubziexx/incident_ner_v1" }
+    if (-not $NerModel) { $NerModel = "xxbubziexx/incident_NER_public-safety_v1.0.0" }
     if ($Workers -le 0) { $Workers = $recommendedWorkers }
     if ($Port -le 0) { $Port = 8000 }
     if ($AutoStart -eq $null) { $AutoStart = $true }
@@ -639,7 +663,7 @@ CONFIG_PATH=/app/config.yml
     if (-not (Test-Path $configFile)) {
         Copy-Item (Join-Path $InstallDir "config.yml.example") $configFile -Force
         (Get-Content $configFile) -replace 'name: scanscribe-public-safety-radio-v1\.0\.0', "name: $Model" `
-                                  -replace 'device: cuda', "device: $Mode" `
+                                  -replace 'device: (cpu|cuda)', "device: $Mode" `
                                   -replace 'port: 8000', "port: $Port" `
                                   -replace 'workers: \d+', "workers: $Workers" | Set-Content $configFile -Encoding utf8
         if ($OpenRouterApiKey) {
@@ -660,6 +684,7 @@ CONFIG_PATH=/app/config.yml
     Write-Host "      ScanScribe Docker Stack Deployed Successfully!        " -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host "  Dashboard URL     : http://localhost:$Port" -ForegroundColor Green
+    Write-Host "  First-Time Setup  : Open the URL above and register your first account (granted admin automatically)." -ForegroundColor White
     Write-Host "  Container Name    : scanscribe" -ForegroundColor White
     Write-Host "  Compose Directory : $InstallDir" -ForegroundColor White
     Write-Host ""
@@ -760,7 +785,7 @@ if (Test-Path $reqFile) {
 
 if (Test-Path $pyprojectFile) {
     Write-Host "    Registering ScanScribe package in virtual environment..."
-    & $uvExe pip install -e $InstallDir --python $venvPython
+    & $uvExe pip install --no-deps -e $InstallDir --python $venvPython
 }
 
 # Explicit safety guarantee: Ensure core web runtime is present
@@ -802,6 +827,10 @@ if (-not (Test-Path $modelDir) -or -not (Get-ChildItem -Path $modelDir -File)) {
     Write-Host "    Downloading model weights from Hugging Face..."
     $hfRepo = if ($CustomModelUrl) {
         $CustomModelUrl
+    } elseif ($Model -eq "whisper-small.en-police-radio") {
+        "sepiaapps/whisper-small.en-police-radio"
+    } elseif ($Model -eq "whisper-small.en") {
+        "openai/whisper-small.en"
     } elseif ($Model -eq "whisper-small") {
         "openai/whisper-small"
     } else {
@@ -887,8 +916,8 @@ OUTPUT_DIR=$($InstallDir -replace '\\', '/')/audio_storage
 LOG_DIR=$($InstallDir -replace '\\', '/')/logs
 DB_PATH=$($InstallDir -replace '\\', '/')/data/scanscribe.db
 CONFIG_PATH=$($InstallDir -replace '\\', '/')/config.yml
-SCANSCRIBE_DEFAULT_ADMIN_USERNAME=admin
-SCANSCRIBE_DEFAULT_ADMIN_PASSWORD=admin
+# No admin credentials are seeded. Claim the install by registering the first account
+# in the web UI; it is granted administrator privileges automatically.
 ${openRouterEnvLine}PYTHONIOENCODING=utf-8
 PYTHONUTF8=1
 "@
@@ -981,10 +1010,9 @@ Write-Host "Starting ScanScribe service..." -ForegroundColor Cyan
 & (Join-Path $binDir "scanscribe.cmd") start --port $Port
 
 Write-Host ""
-Write-Host "Initial Web Administrator Login:" -ForegroundColor Cyan
-Write-Host "  URL     : http://localhost:$Port"
-Write-Host "  Username: admin"
-Write-Host "  Password: admin  (please change password after first login)"
+Write-Host "First-Time Web Setup:" -ForegroundColor Cyan
+Write-Host "  URL : http://localhost:$Port"
+Write-Host "  Open the URL above and register your first account — it is granted administrator privileges automatically."
 Write-Host ""
 Write-Host "All set! You can control ScanScribe anytime from any terminal:" -ForegroundColor Yellow
 Write-Host "  scanscribe status    - Check health and queue statistics"

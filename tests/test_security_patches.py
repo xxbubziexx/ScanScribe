@@ -127,20 +127,103 @@ def test_openapi_docs_disabled(client):
     assert r_openapi.status_code == 404
 
 
-def test_registration_does_not_grant_admin(client, test_users):
-    """Ensure /api/auth/register creates normal non-admin users."""
+def test_registration_does_not_grant_admin(client, test_users, monkeypatch):
+    """Ensure public registration closes once claimed and, when explicitly enabled, creates non-admin users."""
     import uuid
+    from app.config import AuthConfig, get_settings
+
+    # 1. Default: once an account exists, public registration is closed
+    status_closed = client.get("/api/auth/registration-status")
+    assert status_closed.status_code == 200
+    status_data = status_closed.json()
+    assert status_data["claimed"] is True
+    assert status_data["allow_public_registration"] is False
+    assert status_data["can_register"] is False
+    assert status_data["min_password_length"] == 8
+
     random_name = f"newuser_{uuid.uuid4().hex[:8]}"
     payload = {
         "username": random_name,
         "email": f"{random_name}@example.com",
         "password": "Password123!",
     }
+    closed_resp = client.post("/api/auth/register", json=payload)
+    assert closed_resp.status_code == 403
+
+    # 2. When auth.allow_public_registration=True, /api/auth/register creates normal non-admin users
+    settings = get_settings()
+    monkeypatch.setattr(settings.config, "auth", AuthConfig(allow_public_registration=True))
+    status_open = client.get("/api/auth/registration-status")
+    assert status_open.status_code == 200
+    assert status_open.json()["can_register"] is True
+
     response = client.post("/api/auth/register", json=payload)
     assert response.status_code == 201
     data = response.json()
     assert data["username"] == random_name
     assert data["is_admin"] is False
+
+
+def test_admin_create_user_endpoint(client, test_users):
+    """Verify POST /api/users requires admin, validates input, and creates operator or admin accounts."""
+    import uuid
+
+    # Unauthenticated -> 401
+    assert client.post("/api/users", json={}).status_code == 401
+
+    # Regular user -> 403
+    r_user = client.post(
+        "/api/users",
+        json={
+            "username": f"blocked_{uuid.uuid4().hex[:6]}",
+            "email": "blocked@example.com",
+            "password": "Password123!",
+        },
+        headers={"Authorization": f"Bearer {test_users['user_token']}"},
+    )
+    assert r_user.status_code == 403
+
+    # Short password -> 400
+    r_short = client.post(
+        "/api/users",
+        json={
+            "username": f"short_{uuid.uuid4().hex[:6]}",
+            "email": "short@example.com",
+            "password": "short",
+        },
+        headers={"Authorization": f"Bearer {test_users['admin_token']}"},
+    )
+    assert r_short.status_code == 400
+
+    # Admin creates standard trustee user -> 201
+    uname = f"trustee_{uuid.uuid4().hex[:8]}"
+    r_ok = client.post(
+        "/api/users",
+        json={
+            "username": uname,
+            "email": f"{uname}@example.com",
+            "password": "Password123!",
+            "is_admin": False,
+        },
+        headers={"Authorization": f"Bearer {test_users['admin_token']}"},
+    )
+    assert r_ok.status_code == 201
+    created = r_ok.json()
+    assert created["username"] == uname
+    assert created["is_active"] is True
+    assert created["is_admin"] is False
+
+    # Duplicate username -> 400
+    r_dup = client.post(
+        "/api/users",
+        json={
+            "username": uname,
+            "email": f"other_{uname}@example.com",
+            "password": "Password123!",
+        },
+        headers={"Authorization": f"Bearer {test_users['admin_token']}"},
+    )
+    assert r_dup.status_code == 400
 
 
 def test_settings_config_admin_guard(client, test_users):

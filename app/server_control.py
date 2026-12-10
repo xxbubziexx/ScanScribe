@@ -1190,7 +1190,7 @@ def cmd_update(args) -> int:
                 check=True,
             )
             subprocess.run(
-                [str(uv_exe), "pip", "install", "-e", str(BASE_DIR), "--python", str(venv_python)],
+                [str(uv_exe), "pip", "install", "--no-deps", "-e", str(BASE_DIR), "--python", str(venv_python)],
                 cwd=str(BASE_DIR),
                 check=True,
             )
