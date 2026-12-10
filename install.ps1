@@ -33,6 +33,9 @@ param(
 if ($Docker) { $DeployMethod = "docker" }
 if ($Native) { $DeployMethod = "native" }
 
+$explicitModelSet = (-not [string]::IsNullOrWhiteSpace($Model)) -or (-not [string]::IsNullOrWhiteSpace($CustomModelUrl))
+$explicitNerSet = $PSBoundParameters.ContainsKey("NerModel")
+
 $ErrorActionPreference = "Continue"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUTF8 = "1"
@@ -136,106 +139,19 @@ if ($isInteractive) {
     # 2. Install Directory
     $rawInstall = Prompt-Setting -PromptText "2. Installation Directory" -DefaultVal $InstallDir
     $InstallDir = Validate-DirectoryPath -PathValue $rawInstall -DefaultPath $InstallDir
+    if (-not $IngestDir) { $IngestDir = Join-Path $InstallDir "ingest" }
     Write-Host ""
 
-    # 2. Ingest Directory
-    $defaultIngest = if ($IngestDir) { $IngestDir } else { Join-Path $InstallDir "ingest" }
-    $rawIngest = Prompt-Setting -PromptText "2. Scanner Audio Ingest Directory (SDRTrunk/ProScan recordings)" -DefaultVal $defaultIngest
-    $IngestDir = Validate-DirectoryPath -PathValue $rawIngest -DefaultPath $defaultIngest
-    Write-Host ""
-
-    # 3. Compute Mode
+    # 3. Compute Mode (determines CPU vs CUDA PyTorch wheels / Docker profile)
     $defaultMode = if ($Mode) { $Mode.ToLower() } else { $recommendedMode }
     $modeHint = if ($detectedGpu) { "NVIDIA GPU detected" } else { "CPU mode detected" }
     $modeChoice = Prompt-Setting -PromptText "3. Hardware Acceleration Mode (cpu / cuda)" -DefaultVal $defaultMode -DefaultHint $modeHint
     $Mode = if ($modeChoice.ToLower() -eq "cuda") { "cuda" } else { "cpu" }
     Write-Host ""
 
-    # 4. Whisper Model
-    Write-Host "4. Whisper Speech-to-Text Model:" -ForegroundColor White
-    Write-Host "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)" -ForegroundColor Green
-    Write-Host "   [2] sepiaapps/whisper-small.en-police-radio           (Police Radio Fine-Tune)"
-    Write-Host "   [3] openai/whisper-small.en                           (OpenAI Whisper Small English)"
-    $modelChoice = Prompt-Setting -PromptText "   Choose model [1-3]" -DefaultVal "1" -DefaultHint "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
-
-    switch ($modelChoice.ToLower()) {
-        { $_ -in "2", "whisper-small.en-police-radio", "sepiaapps/whisper-small.en-police-radio" } {
-            $Model = "whisper-small.en-police-radio"
-            $CustomModelUrl = "sepiaapps/whisper-small.en-police-radio"
-        }
-        { $_ -in "3", "whisper-small.en", "openai/whisper-small.en" } {
-            $Model = "whisper-small.en"
-            $CustomModelUrl = "openai/whisper-small.en"
-        }
-        { $_ -in "whisper-small", "openai/whisper-small" } {
-            $Model = "whisper-small"
-            $CustomModelUrl = "openai/whisper-small"
-        }
-        default {
-            if ($_ -notin "1", "scanscribe-public-safety-radio-v1.0.0", "xxbubziexx/scanscribe-public-safety-radio-v1.0.0") {
-                Write-Host "    [!] Unrecognized model choice '$modelChoice'; using default xxbubziexx/scanscribe-public-safety-radio-v1.0.0." -ForegroundColor Yellow
-            }
-            $Model = "scanscribe-public-safety-radio-v1.0.0"
-            $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
-        }
-    }
-    Write-Host ""
-
-    # 5. Incident NER Model
-    Write-Host "5. Public Safety Incident Entity Extraction (NER):" -ForegroundColor White
-    Write-Host "   [1] xxbubziexx/incident_NER_public-safety_v1.0.0  (Recommended Default: Multi-Task ModernBERT NER)" -ForegroundColor Green
-    Write-Host "   [2] xxbubziexx/incident_ner_v1                    (Legacy BERT NER)"
-    Write-Host "   [3] Custom Hugging Face model ID or path"
-    Write-Host "   [4] None (Disable NER)"
-    $nerChoice = Prompt-Setting -PromptText "   Choose NER option [1-4]" -DefaultVal "1" -DefaultHint "xxbubziexx/incident_NER_public-safety_v1.0.0"
-
-    switch ($nerChoice) {
-        "1" {
-            $NerModel = "xxbubziexx/incident_NER_public-safety_v1.0.0"
-        }
-        "2" {
-            $NerModel = "xxbubziexx/incident_ner_v1"
-        }
-        "3" {
-            $NerModel = Prompt-Setting -PromptText "   Enter NER model repository ID or path" -DefaultVal "xxbubziexx/incident_NER_public-safety_v1.0.0"
-        }
-        "4" {
-            $NerModel = ""
-        }
-        default {
-            $NerModel = $nerChoice
-        }
-    }
-    Write-Host ""
-
-    # 6. OpenRouter LLM API Key (Optional)
-    Write-Host "6. OpenRouter LLM API Key (Optional for Incident Intelligence Pipeline):" -ForegroundColor White
-    Write-Host "   Powers real-time dispatch incident routing, clustering, and thread summaries." -ForegroundColor DarkGray
-    Write-Host "   Leave blank and press ENTER to skip (can be configured anytime in Settings)." -ForegroundColor DarkGray
-    $openRouterInput = Read-Host "   OpenRouter API Key (Optional)"
-    if (-not [string]::IsNullOrWhiteSpace($openRouterInput)) {
-        $OpenRouterApiKey = $openRouterInput.Trim()
-        Write-Host "   -> Configured OpenRouter API Key" -ForegroundColor Green
-    } else {
-        $OpenRouterApiKey = ""
-        Write-Host "   -> Skipped (can be configured later in Web Dashboard)" -ForegroundColor DarkGray
-    }
-    Write-Host ""
-
-    # 7. Worker Threads
-    $defaultWorkers = if ($Workers -gt 0) { $Workers } else { $recommendedWorkers }
-    $workersHint = "Auto-detected $detectedCores CPU cores"
-    $workersInput = Prompt-Setting -PromptText "7. Parallel Worker Threads (transcription concurrency)" -DefaultVal "$defaultWorkers" -DefaultHint $workersHint
-    $parsedWorkers = 0
-    if (-not [int]::TryParse($workersInput, [ref]$parsedWorkers) -or $parsedWorkers -le 0) {
-        $parsedWorkers = $defaultWorkers
-    }
-    $Workers = $parsedWorkers
-    Write-Host ""
-
-    # 8. Web Port
+    # 4. Web Port
     $defaultPort = if ($Port -gt 0) { $Port } else { 8000 }
-    $portInput = Prompt-Setting -PromptText "8. Web Dashboard Port" -DefaultVal "$defaultPort"
+    $portInput = Prompt-Setting -PromptText "4. Web Dashboard Port" -DefaultVal "$defaultPort"
     $parsedPort = 0
     if (-not [int]::TryParse($portInput, [ref]$parsedPort) -or $parsedPort -le 0) {
         $parsedPort = $defaultPort
@@ -243,26 +159,29 @@ if ($isInteractive) {
     $Port = $parsedPort
     Write-Host ""
 
-    # 9. Autostart
+    # 5. Autostart
     $defaultAuto = if ($AutoStart -ne $null) { if ($AutoStart) { "Y" } else { "N" } } else { "Y" }
-    $autoInput = Prompt-Setting -PromptText "9. Start ScanScribe silently in background at Windows logon? (Y/N)" -DefaultVal $defaultAuto
+    $autoInput = Prompt-Setting -PromptText "5. Start ScanScribe silently in background at Windows logon? (Y/N)" -DefaultVal $defaultAuto
     $AutoStart = ($autoInput.ToUpper() -eq "Y" -or $autoInput.ToUpper() -eq "YES")
+
+    # Defaults for station config (finalized in the Web Onboarding Wizard)
+    if (-not $Model) {
+        $Model = "scanscribe-public-safety-radio-v1.0.0"
+        $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+    }
+    if ($Workers -le 0) { $Workers = $recommendedWorkers }
 
     # Confirmation Summary
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host "              Installation Profile Confirmation            " -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "  Deployment Target : $(if ($DeployMethod -eq "docker") { "Docker Compose Stack" } else { "Native Windows Station" })"
-    Write-Host "  Install Directory : $InstallDir"
-    Write-Host "  Ingest Directory  : $IngestDir"
-    Write-Host "  Compute Mode      : $($Mode.ToUpper())"
-    Write-Host "  Whisper Model     : $Model"
-    Write-Host "  Incident NER      : $(if ($NerModel) { $NerModel } else { 'Disabled' })"
-    Write-Host "  OpenRouter API    : $(if ($OpenRouterApiKey) { 'Configured' } else { 'Skipped / None' })"
-    Write-Host "  Worker Threads    : $Workers"
-    Write-Host "  Web Port          : $Port"
-    Write-Host "  Autostart at Logon: $(if ($AutoStart) { 'Yes' } else { 'No' })"
+    Write-Host "  Deployment Target    : $(if ($DeployMethod -eq "docker") { "Docker Compose Stack" } else { "Native Windows Station" })"
+    Write-Host "  Install Directory    : $InstallDir"
+    Write-Host "  Compute Mode         : $($Mode.ToUpper())"
+    Write-Host "  Web Port             : $Port"
+    Write-Host "  Autostart at Logon   : $(if ($AutoStart) { 'Yes' } else { 'No' })"
+    Write-Host "  Models & Radio Setup : Configured in Web Onboarding Wizard (http://localhost:$Port)" -ForegroundColor DarkGray
     Write-Host "============================================================" -ForegroundColor Cyan
     $confirm = Prompt-Setting -PromptText "Proceed with installation? (Y/N)" -DefaultVal "Y" -DefaultHint "Proceed with installation"
     if ($confirm.ToUpper() -ne "Y" -and $confirm.ToUpper() -ne "YES") {
@@ -291,7 +210,7 @@ if ($isInteractive) {
             $CustomModelUrl = "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
         }
     }
-    if (-not $NerModel) { $NerModel = "xxbubziexx/incident_NER_public-safety_v1.0.0" }
+    if (-not $explicitNerSet -and -not $NerModel) { $NerModel = "xxbubziexx/incident_NER_public-safety_v1.0.0" }
     if ($Workers -le 0) { $Workers = $recommendedWorkers }
     if ($Port -le 0) { $Port = 8000 }
     if ($AutoStart -eq $null) { $AutoStart = $true }
@@ -820,24 +739,27 @@ if (-not (Test-Path $ffmpegExe)) {
     }
 }
 
-# 7. Model Pre-download
-Write-Host "[6/7] Pre-loading Whisper model ($Model)..." -ForegroundColor Green
-$modelDir = Join-Path $InstallDir "models\$Model"
-if (-not (Test-Path $modelDir) -or -not (Get-ChildItem -Path $modelDir -File)) {
-    Write-Host "    Downloading model weights from Hugging Face..."
-    $hfRepo = if ($CustomModelUrl) {
-        $CustomModelUrl
-    } elseif ($Model -eq "whisper-small.en-police-radio") {
-        "sepiaapps/whisper-small.en-police-radio"
-    } elseif ($Model -eq "whisper-small.en") {
-        "openai/whisper-small.en"
-    } elseif ($Model -eq "whisper-small") {
-        "openai/whisper-small"
-    } else {
-        "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
-    }
-    
-    $downloadScript = @"
+# 7. Model Pre-download (only when -NonInteractive or explicit CLI model flags were supplied;
+# interactive installs select Whisper/NER models in the Web Onboarding Wizard)
+$nerDirName = ""
+if ($NonInteractive -or $explicitModelSet) {
+    Write-Host "[6/7] Pre-loading Whisper model ($Model)..." -ForegroundColor Green
+    $modelDir = Join-Path $InstallDir "models\$Model"
+    if (-not (Test-Path $modelDir) -or -not (Get-ChildItem -Path $modelDir -File)) {
+        Write-Host "    Downloading model weights from Hugging Face..."
+        $hfRepo = if ($CustomModelUrl) {
+            $CustomModelUrl
+        } elseif ($Model -eq "whisper-small.en-police-radio") {
+            "sepiaapps/whisper-small.en-police-radio"
+        } elseif ($Model -eq "whisper-small.en") {
+            "openai/whisper-small.en"
+        } elseif ($Model -eq "whisper-small") {
+            "openai/whisper-small"
+        } else {
+            "xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+        }
+
+        $downloadScript = @"
 import os
 import sys
 from huggingface_hub import snapshot_download
@@ -856,13 +778,16 @@ try:
 except Exception as e:
     print(f'[!] Model download warning: {e}', file=sys.stderr)
 "@
-    & $venvPython -c $downloadScript
+        & $venvPython -c $downloadScript
+    } else {
+        Write-Host "    Model $Model already present in models directory."
+    }
 } else {
-    Write-Host "    Model $Model already present in models directory."
+    Write-Host "[6/7] Skipping Whisper model pre-download (select and load in Web Onboarding Wizard)." -ForegroundColor DarkGray
 }
 
-# Pre-load Incident NER model
-if ($NerModel) {
+# Pre-load Incident NER model when explicitly requested or non-interactive
+if ($NerModel -and ($NonInteractive -or $explicitNerSet)) {
     $nerDirName = if ($NerModel -like "*/*") { $NerModel.Split("/")[-1] } else { $NerModel }
     $nerDir = Join-Path $InstallDir "models\$nerDirName"
     if (-not (Test-Path $nerDir) -or -not (Get-ChildItem -Path $nerDir -File)) {
@@ -890,8 +815,6 @@ except Exception as e:
     } else {
         Write-Host "    Incident NER model already present in models directory."
     }
-} else {
-    $nerDirName = ""
 }
 
 # 8. Generate .env and config.yml
@@ -954,11 +877,14 @@ if 'events_pipeline' not in data:
     data['events_pipeline'] = {}
 
 ner_dir = '$nerDirName'
+explicit_ner = '$explicitNerSet'.lower() == 'true'
 if ner_dir:
     data['events_pipeline']['ner_model_path'] = r'$InstallDir/models/' + ner_dir
     data['events_pipeline']['enabled'] = True
-else:
+elif explicit_ner:
     data['events_pipeline']['enabled'] = False
+elif not data['events_pipeline'].get('ner_model_path'):
+    data['events_pipeline']['ner_model_path'] = r'$InstallDir/models/incident_NER_public-safety_v1.0.0'
 
 openrouter_key = '$OpenRouterApiKey'
 if openrouter_key:
@@ -1012,7 +938,7 @@ Write-Host "Starting ScanScribe service..." -ForegroundColor Cyan
 Write-Host ""
 Write-Host "First-Time Web Setup:" -ForegroundColor Cyan
 Write-Host "  URL : http://localhost:$Port"
-Write-Host "  Open the URL above and register your first account — it is granted administrator privileges automatically."
+Write-Host "  Open the URL above to launch the Onboarding Wizard (create admin, connect Scanner_Controller/source, test metadata, and select models)."
 Write-Host ""
 Write-Host "All set! You can control ScanScribe anytime from any terminal:" -ForegroundColor Yellow
 Write-Host "  scanscribe status    - Check health and queue statistics"

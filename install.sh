@@ -4,16 +4,37 @@
 # ==============================================================================
 set -euo pipefail
 
+UNAME_S="$(uname -s 2>/dev/null || echo Unknown)"
+case "$UNAME_S" in
+  MINGW*|MSYS*|CYGWIN*)
+    echo "" >&2
+    echo "[!] Windows shell detected ($UNAME_S)." >&2
+    echo "    install.sh is for Linux and macOS. On Windows, run install.ps1 in PowerShell:" >&2
+    echo "      irm https://raw.githubusercontent.com/xxbubziexx/ScanScribe/main/install.ps1 | iex" >&2
+    echo "    Or from this repo:" >&2
+    echo "      .\\install.ps1" >&2
+    exit 1
+    ;;
+  Darwin*)
+    HOST_OS_LABEL="macOS"
+    ;;
+  *)
+    HOST_OS_LABEL="Linux"
+    ;;
+esac
+
 INSTALL_DIR="${INSTALL_DIR:-$HOME/scanscribe}"
-INGEST_DIR="${INGEST_DIR:-$INSTALL_DIR/ingest}"
-MODE="${MODE:-cpu}"
+INGEST_DIR="${INGEST_DIR:-}"
+MODE="${MODE:-}"
 RAM="${RAM:-8}"
 WORKERS="${WORKERS:-0}"
 PORT="${PORT:-8000}"
 MODEL="${MODEL:-}"
 AUTOSTART="${AUTOSTART:-true}"
 CUSTOM_MODEL_URL="${CUSTOM_MODEL_URL:-}"
-NER_MODEL="${NER_MODEL:-xxbubziexx/incident_NER_public-safety_v1.0.0}"
+NER_MODEL="${NER_MODEL:-}"
+EXPLICIT_MODEL_SET="false"
+EXPLICIT_NER_SET="false"
 OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 BRANCH="${BRANCH:-main}"
 NON_INTERACTIVE="${NON_INTERACTIVE:-false}"
@@ -30,11 +51,11 @@ while [[ $# -gt 0 ]]; do
     --ram) RAM="$2"; shift 2 ;;
     --workers) WORKERS="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    --model) MODEL="$2"; shift 2 ;;
-    --ner-model) NER_MODEL="$2"; shift 2 ;;
+    --model) MODEL="$2"; EXPLICIT_MODEL_SET="true"; shift 2 ;;
+    --ner-model) NER_MODEL="$2"; EXPLICIT_NER_SET="true"; shift 2 ;;
     --openrouter-key) OPENROUTER_API_KEY="$2"; shift 2 ;;
     --autostart) AUTOSTART="$2"; shift 2 ;;
-    --custom-model-url) CUSTOM_MODEL_URL="$2"; shift 2 ;;
+    --custom-model-url) CUSTOM_MODEL_URL="$2"; EXPLICIT_MODEL_SET="true"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
     --non-interactive|--silent|-y) NON_INTERACTIVE="true"; shift ;;
     *) shift ;;
@@ -43,7 +64,7 @@ done
 
 echo ""
 echo "============================================================"
-echo "          ScanScribe Native Linux Station Installer         "
+echo "         ScanScribe Native $HOST_OS_LABEL Station Installer         "
 echo "        AI-Powered Public Safety Radio Transcription        "
 echo "============================================================"
 echo ""
@@ -88,9 +109,9 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
 
   # 1. Deployment Architecture
   echo "1. Deployment Architecture:"
-  echo "   [1] Native Linux Station (Recommended: bare-metal Python venv, systemd service, native CLI)"
+  echo "   [1] Native $HOST_OS_LABEL Station (Recommended: bare-metal Python venv, systemd service, native CLI)"
   echo "   [2] Docker Compose Stack (Containerized: auto-managed containers, self-migrating, isolated volumes)"
-  DEPLOY_CHOICE=$(prompt_user "   Choose deployment method [1-2]" "1" "Native Linux Station")
+  DEPLOY_CHOICE=$(prompt_user "   Choose deployment method [1-2]" "1" "Native $HOST_OS_LABEL Station")
   if [ "$DEPLOY_CHOICE" = "2" ] || [ "$DEPLOY_CHOICE" = "docker" ]; then
     DEPLOY_METHOD="docker"
   else
@@ -100,112 +121,36 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
 
   # 2. Install Directory
   INSTALL_DIR=$(prompt_user "2. Installation Directory" "$INSTALL_DIR")
+  INGEST_DIR="${INGEST_DIR:-$INSTALL_DIR/ingest}"
   echo ""
 
-  # 2. Ingest Directory
-  DEFAULT_INGEST="${INGEST_DIR:-$INSTALL_DIR/ingest}"
-  INGEST_DIR=$(prompt_user "2. Scanner Audio Ingest Directory (SDRTrunk/ProScan recordings)" "$DEFAULT_INGEST")
-  echo ""
-
-  # 3. Compute Mode
+  # 3. Compute Mode (determines CPU vs CUDA PyTorch wheels / Docker profile)
   DEFAULT_MODE="${MODE:-$RECOMMENDED_MODE}"
   MODE_HINT=$([ "$DETECTED_GPU" = "true" ] && echo "NVIDIA GPU detected" || echo "CPU mode detected")
   MODE_CHOICE=$(prompt_user "3. Hardware Acceleration Mode (cpu / cuda)" "$DEFAULT_MODE" "$MODE_HINT")
   MODE=$([ "$MODE_CHOICE" = "cuda" ] && echo "cuda" || echo "cpu")
   echo ""
 
-  # 4. Whisper Model
-  echo "4. Whisper Speech-to-Text Model:"
-  echo "   [1] xxbubziexx/scanscribe-public-safety-radio-v1.0.0  (ScanScribe Public Safety Radio v1.0.0 - Recommended Default)"
-  echo "   [2] sepiaapps/whisper-small.en-police-radio           (Police Radio Fine-Tune)"
-  echo "   [3] openai/whisper-small.en                           (OpenAI Whisper Small English)"
-  MODEL_CHOICE=$(prompt_user "   Choose model [1-3]" "1" "xxbubziexx/scanscribe-public-safety-radio-v1.0.0")
-
-  case "$MODEL_CHOICE" in
-    2|whisper-small.en-police-radio|sepiaapps/whisper-small.en-police-radio)
-      MODEL="whisper-small.en-police-radio"
-      CUSTOM_MODEL_URL="sepiaapps/whisper-small.en-police-radio"
-      ;;
-    3|whisper-small.en|openai/whisper-small.en)
-      MODEL="whisper-small.en"
-      CUSTOM_MODEL_URL="openai/whisper-small.en"
-      ;;
-    whisper-small|openai/whisper-small)
-      MODEL="whisper-small"
-      CUSTOM_MODEL_URL="openai/whisper-small"
-      ;;
-    *)
-      MODEL="scanscribe-public-safety-radio-v1.0.0"
-      CUSTOM_MODEL_URL="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
-      ;;
-  esac
-  echo ""
-
-  # 5. Incident NER Model
-  echo "5. Public Safety Incident Entity Extraction (NER):"
-  echo "   [1] xxbubziexx/incident_NER_public-safety_v1.0.0  (Recommended Default: Multi-Task ModernBERT NER)"
-  echo "   [2] xxbubziexx/incident_ner_v1                    (Legacy BERT NER)"
-  echo "   [3] Custom Hugging Face model ID or path"
-  echo "   [4] None (Disable NER)"
-  NER_CHOICE=$(prompt_user "   Choose NER option [1-4]" "1" "xxbubziexx/incident_NER_public-safety_v1.0.0")
-
-  case "$NER_CHOICE" in
-    1)
-      NER_MODEL="xxbubziexx/incident_NER_public-safety_v1.0.0"
-      ;;
-    2)
-      NER_MODEL="xxbubziexx/incident_ner_v1"
-      ;;
-    3)
-      NER_MODEL=$(prompt_user "   Enter NER model repository ID or path" "xxbubziexx/incident_NER_public-safety_v1.0.0")
-      ;;
-    4)
-      NER_MODEL=""
-      ;;
-    *)
-      NER_MODEL="$NER_CHOICE"
-      ;;
-  esac
-  echo ""
-
-  # 6. OpenRouter API Key (Optional)
-  echo "6. OpenRouter LLM API Key (Optional for Incident Intelligence Pipeline):"
-  echo "   Powers real-time dispatch incident routing, clustering, and thread summaries."
-  echo "   Leave blank and press ENTER to skip (can be configured anytime in Settings)."
-  read -r -p "   OpenRouter API Key (Optional): " OPENROUTER_INPUT || true
-  if [ -n "${OPENROUTER_INPUT:-}" ]; then
-    OPENROUTER_API_KEY="$(echo "$OPENROUTER_INPUT" | tr -d ' ')"
-    echo "   -> Configured OpenRouter API Key"
-  else
-    OPENROUTER_API_KEY=""
-    echo "   -> Skipped (can be configured later in Web Dashboard)"
-  fi
-  echo ""
-
-  # 7. Worker Threads
-  DEFAULT_WORKERS=$([ "$WORKERS" -gt 0 ] && echo "$WORKERS" || echo "$RECOMMENDED_WORKERS")
-  WORKERS=$(prompt_user "7. Parallel Worker Threads (transcription concurrency)" "$DEFAULT_WORKERS" "Auto-detected $DETECTED_CORES CPU cores")
-  echo ""
-
-  # 8. Web Port
+  # 4. Web Port
   DEFAULT_PORT=$([ "$PORT" -gt 0 ] && echo "$PORT" || echo "8000")
-  PORT=$(prompt_user "8. Web Dashboard Port" "$DEFAULT_PORT")
+  PORT=$(prompt_user "4. Web Dashboard Port" "$DEFAULT_PORT")
   echo ""
+
+  # Defaults for station config (finalized in the Web Onboarding Wizard)
+  MODEL="${MODEL:-scanscribe-public-safety-radio-v1.0.0}"
+  CUSTOM_MODEL_URL="${CUSTOM_MODEL_URL:-xxbubziexx/scanscribe-public-safety-radio-v1.0.0}"
+  WORKERS=$([ "$WORKERS" -gt 0 ] && echo "$WORKERS" || echo "$RECOMMENDED_WORKERS")
 
   # Confirmation Summary
   echo ""
   echo "============================================================"
   echo "              Installation Profile Confirmation            "
   echo "============================================================"
-  echo "  Deployment Target : $([ "$DEPLOY_METHOD" = "docker" ] && echo 'Docker Compose Stack' || echo 'Native Linux Station')"
-  echo "  Install Directory : $INSTALL_DIR"
-  echo "  Ingest Directory  : $INGEST_DIR"
-  echo "  Compute Mode      : $MODE"
-  echo "  Whisper Model     : $MODEL"
-  echo "  Incident NER      : ${NER_MODEL:-Disabled}"
-  echo "  OpenRouter API    : $([ -n "$OPENROUTER_API_KEY" ] && echo 'Configured' || echo 'Skipped / None')"
-  echo "  Worker Threads    : $WORKERS"
-  echo "  Web Port          : $PORT"
+  echo "  Deployment Target    : $([ "$DEPLOY_METHOD" = "docker" ] && echo 'Docker Compose Stack' || echo "Native $HOST_OS_LABEL Station")"
+  echo "  Install Directory    : $INSTALL_DIR"
+  echo "  Compute Mode         : $MODE"
+  echo "  Web Port             : $PORT"
+  echo "  Models & Radio Setup : Configured in Web Onboarding Wizard (http://localhost:$PORT)"
   echo "============================================================"
   CONFIRM=$(prompt_user "Proceed with installation? (Y/N)" "Y")
   if [[ "$CONFIRM" =~ ^[Nn] ]]; then
@@ -215,6 +160,7 @@ if [ -t 0 ] && [ "$NON_INTERACTIVE" != "true" ]; then
   echo ""
 else
   # Non-interactive defaults
+  MODE="${MODE:-$RECOMMENDED_MODE}"
   case "${MODEL:-}" in
     whisper-small.en-police-radio|sepiaapps/whisper-small.en-police-radio)
       MODEL="whisper-small.en-police-radio"
@@ -233,6 +179,9 @@ else
       CUSTOM_MODEL_URL="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
       ;;
   esac
+  if [ "$EXPLICIT_NER_SET" != "true" ] && [ -z "$NER_MODEL" ]; then
+    NER_MODEL="xxbubziexx/incident_NER_public-safety_v1.0.0"
+  fi
   [ "$WORKERS" -le 0 ] && WORKERS=$RECOMMENDED_WORKERS
   [ -z "$INGEST_DIR" ] && INGEST_DIR="$INSTALL_DIR/ingest"
 fi
@@ -657,22 +606,25 @@ if ! command -v ffmpeg &>/dev/null; then
   fi
 fi
 
-# 7. Model Pre-download
-echo "[6/7] Pre-loading Whisper model ($MODEL)..."
-MODEL_DIR="$INSTALL_DIR/models/$MODEL"
-if [ ! -d "$MODEL_DIR" ] || [ -z "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
-  if [ -n "$CUSTOM_MODEL_URL" ]; then
-    HF_REPO="$CUSTOM_MODEL_URL"
-  elif [ "$MODEL" = "whisper-small.en-police-radio" ]; then
-    HF_REPO="sepiaapps/whisper-small.en-police-radio"
-  elif [ "$MODEL" = "whisper-small.en" ]; then
-    HF_REPO="openai/whisper-small.en"
-  elif [ "$MODEL" = "whisper-small" ]; then
-    HF_REPO="openai/whisper-small"
-  else
-    HF_REPO="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
-  fi
-  "$VENV_PY" - <<EOF
+# 7. Model Pre-download (only when non-interactive or explicit CLI model flags were supplied;
+# interactive installs select Whisper/NER models in the Web Onboarding Wizard)
+NER_DIR_NAME=""
+if [ "$NON_INTERACTIVE" = "true" ] || [ "$EXPLICIT_MODEL_SET" = "true" ]; then
+  echo "[6/7] Pre-loading Whisper model ($MODEL)..."
+  MODEL_DIR="$INSTALL_DIR/models/$MODEL"
+  if [ ! -d "$MODEL_DIR" ] || [ -z "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
+    if [ -n "$CUSTOM_MODEL_URL" ]; then
+      HF_REPO="$CUSTOM_MODEL_URL"
+    elif [ "$MODEL" = "whisper-small.en-police-radio" ]; then
+      HF_REPO="sepiaapps/whisper-small.en-police-radio"
+    elif [ "$MODEL" = "whisper-small.en" ]; then
+      HF_REPO="openai/whisper-small.en"
+    elif [ "$MODEL" = "whisper-small" ]; then
+      HF_REPO="openai/whisper-small"
+    else
+      HF_REPO="xxbubziexx/scanscribe-public-safety-radio-v1.0.0"
+    fi
+    "$VENV_PY" - <<EOF
 import sys
 from huggingface_hub import snapshot_download
 print("[*] Downloading $HF_REPO...")
@@ -682,10 +634,12 @@ try:
 except Exception as e:
     print(f"[!] Model download warning: {e}", file=sys.stderr)
 EOF
+  fi
+else
+  echo "[6/7] Skipping Whisper model pre-download (select and load in Web Onboarding Wizard)."
 fi
 
-# Pre-load Incident NER model
-if [ -n "$NER_MODEL" ]; then
+if [ -n "$NER_MODEL" ] && { [ "$NON_INTERACTIVE" = "true" ] || [ "$EXPLICIT_NER_SET" = "true" ]; }; then
   echo "    Pre-loading Incident NER model ($NER_MODEL)..."
   NER_DIR_NAME=$(basename "$NER_MODEL")
   NER_DIR="$INSTALL_DIR/models/$NER_DIR_NAME"
@@ -701,8 +655,6 @@ except Exception as e:
     print(f"[!] Incident NER model download warning: {e}", file=sys.stderr)
 EOF
   fi
-else
-  NER_DIR_NAME=""
 fi
 
 # 8. Configuration & Secrets
@@ -755,8 +707,10 @@ if "events_pipeline" not in data:
 if "$NER_DIR_NAME":
     data["events_pipeline"]["ner_model_path"] = "$INSTALL_DIR/models/$NER_DIR_NAME"
     data["events_pipeline"]["enabled"] = True
-else:
+elif "$EXPLICIT_NER_SET" == "true":
     data["events_pipeline"]["enabled"] = False
+elif not data["events_pipeline"].get("ner_model_path"):
+    data["events_pipeline"]["ner_model_path"] = "$INSTALL_DIR/models/incident_NER_public-safety_v1.0.0"
 if "$OPENROUTER_API_KEY":
     if "openrouter" not in data:
         data["openrouter"] = {}

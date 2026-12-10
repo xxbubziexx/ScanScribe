@@ -39,7 +39,15 @@ from ..schemas.onboarding import (
     WhisperModelOption,
 )
 from ..services.events_router_engine import OpenRouterRateLimitManager
+from ..services.events_worker import (
+    ensure_ner_model_loaded,
+    is_events_pipeline_active,
+    warn_if_no_monitors_configured,
+)
 from ..services.metadata_engine import get_metadata_config, save_metadata_config
+from ..services.queue_processor import get_processor
+from ..services.task_manager import task_manager
+from ..services.watcher import get_watcher_service
 from .auth import MIN_PASSWORD_LENGTH, get_current_admin_user
 from .settings import _trigger_application_restart
 
@@ -166,6 +174,38 @@ def _detect_hardware() -> HardwareSummary:
     )
 
 
+def is_onboarding_pending(db: Session) -> bool:
+    """Return True when the station is unclaimed or onboarding has not completed yet."""
+    if db.query(User).count() == 0:
+        return True
+    state = _get_onboarding_state(db)
+    if state is not None:
+        return not bool(state.get("completed", True))
+    return False
+
+
+async def _activate_deferred_runtime() -> None:
+    """Start deferred Whisper queue processor, NER model, and file watcher once onboarding finishes."""
+    try:
+        qp = get_processor()
+        if not qp.running:
+            qp.refresh_from_settings()
+            await qp.start()
+
+        pipe_cfg = getattr(get_settings().config, "events_pipeline", None)
+        if is_events_pipeline_active(pipe_cfg):
+            await asyncio.to_thread(ensure_ner_model_loaded)
+            await asyncio.to_thread(warn_if_no_monitors_configured)
+
+        watcher = get_watcher_service()
+        if not getattr(watcher, "running", False):
+            await watcher.start()
+
+        logger.info("Deferred runtime services activated after onboarding.")
+    except Exception as exc:
+        logger.exception("Failed activating deferred runtime after onboarding: %s", exc)
+
+
 @router.get("/status", response_model=OnboardingStatusResponse)
 def onboarding_status(db: Session = Depends(get_db)) -> OnboardingStatusResponse:
     """Report whether the station is claimed and whether first-run onboarding is needed."""
@@ -174,26 +214,11 @@ def onboarding_status(db: Session = Depends(get_db)) -> OnboardingStatusResponse
     auth_cfg = getattr(settings.config, "auth", None)
     allow_public = bool(getattr(auth_cfg, "allow_public_registration", False))
 
-    if not claimed:
-        return OnboardingStatusResponse(
-            claimed=False,
-            completed=False,
-            needs_onboarding=True,
-            min_password_length=MIN_PASSWORD_LENGTH,
-            allow_public_registration=allow_public,
-        )
-
-    state = _get_onboarding_state(db)
-    if state is not None:
-        completed = bool(state.get("completed", True))
-    else:
-        # Pre-existing databases with users created before onboarding existed stay uninterrupted.
-        completed = True
-
+    pending = is_onboarding_pending(db)
     return OnboardingStatusResponse(
-        claimed=True,
-        completed=completed,
-        needs_onboarding=not completed,
+        claimed=claimed,
+        completed=not pending,
+        needs_onboarding=pending,
         min_password_length=MIN_PASSWORD_LENGTH,
         allow_public_registration=allow_public,
     )
@@ -528,26 +553,32 @@ async def apply_onboarding(
         },
     )
 
+    runtime_deferred = not get_processor().running
+
     restart_reasons: List[str] = []
-    if new_cfg.model.name != prev_model:
-        restart_reasons.append(f"Whisper model changed ({prev_model} -> {new_cfg.model.name})")
-    if new_cfg.model.device != prev_device:
-        restart_reasons.append(f"Compute device changed ({prev_device} -> {new_cfg.model.device})")
-    new_ner_path = getattr(new_cfg.events_pipeline, "ner_model_path", "")
-    if payload.pipeline_mode in ("full", "ner_only") and new_ner_path != prev_ner_path:
-        restart_reasons.append(f"NER model changed ({prev_ner_path} -> {new_ner_path})")
+    if not runtime_deferred:
+        if new_cfg.model.name != prev_model:
+            restart_reasons.append(f"Whisper model changed ({prev_model} -> {new_cfg.model.name})")
+        if new_cfg.model.device != prev_device:
+            restart_reasons.append(f"Compute device changed ({prev_device} -> {new_cfg.model.device})")
+        new_ner_path = getattr(new_cfg.events_pipeline, "ner_model_path", "")
+        if payload.pipeline_mode in ("full", "ner_only") and new_ner_path != prev_ner_path:
+            restart_reasons.append(f"NER model changed ({prev_ner_path} -> {new_ner_path})")
 
     requires_restart = len(restart_reasons) > 0
     restarting = False
-    if payload.restart_if_needed and requires_restart:
+    if runtime_deferred:
+        task_manager.spawn(_activate_deferred_runtime(), name="onboarding-activate-runtime")
+    elif payload.restart_if_needed and requires_restart:
         _trigger_application_restart(delay_seconds=0.5)
         restarting = True
 
     logger.info(
-        "Onboarding configuration applied by %s (source=%s, pipeline=%s, restart_needed=%s)",
+        "Onboarding configuration applied by %s (source=%s, pipeline=%s, deferred_start=%s, restart_needed=%s)",
         current_user.username,
         payload.source_mode,
         payload.pipeline_mode,
+        runtime_deferred,
         requires_restart,
     )
 
@@ -557,15 +588,19 @@ async def apply_onboarding(
         restart_reasons=restart_reasons,
         restarting=restarting,
         message=(
-            "Setup saved. Restarting ScanScribe to load updated models..."
-            if restarting
-            else "Setup saved successfully."
+            "Setup saved. Loading configured models and starting station workers..."
+            if runtime_deferred
+            else (
+                "Setup saved. Restarting ScanScribe to load updated models..."
+                if restarting
+                else "Setup saved successfully."
+            )
         ),
     )
 
 
 @router.post("/skip")
-def skip_onboarding(
+async def skip_onboarding(
     current_user: User = Depends(get_current_admin_user),
     events_db: Session = Depends(get_events_db),
 ) -> Dict[str, Any]:
@@ -578,5 +613,7 @@ def skip_onboarding(
             "completed_at": datetime.now(timezone.utc).isoformat(),
         },
     )
+    if not get_processor().running:
+        task_manager.spawn(_activate_deferred_runtime(), name="onboarding-activate-runtime")
     logger.info("Onboarding skipped by %s", current_user.username)
     return {"ok": True}

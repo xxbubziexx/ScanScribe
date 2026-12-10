@@ -18,6 +18,7 @@ from .models.user import User
 from .bootstrap_admin import ensure_default_admin
 from .utils.limiter import limiter
 from .routes import auth_router, settings_router, logs_router, maintenance_router, watcher_router, upload_router, users_router, transcriptions_router, chat_router, notifications_router, onboarding_router
+from .routes.onboarding import is_onboarding_pending
 from .routes.insights import router as insights_router
 from .routes.events import router as events_router
 
@@ -65,28 +66,45 @@ async def lifespan(app: FastAPI):
         logger.info(f"📁 Output: {settings.output_dir}")
         logger.info(f"📁 Logs: {settings.log_dir}")
 
-        await queue_processor.start()
-        logger.info("✅ Queue processor started")
+        pending_onboarding = False
+        try:
+            _ob_db = SessionLocal()
+            try:
+                pending_onboarding = is_onboarding_pending(_ob_db)
+            finally:
+                _ob_db.close()
+        except SQLAlchemyError as ob_err:
+            logger.warning("Could not check onboarding state on startup: %s", ob_err)
 
-        pipe_cfg = getattr(settings.config, "events_pipeline", None)
-        events_active = is_events_pipeline_active(pipe_cfg)
-        ner_only = bool(getattr(pipe_cfg, "ner_only", False)) if pipe_cfg else False
-        mode_label = "NER-only mode" if ner_only else "events pipeline"
-        if ensure_ner_model_loaded():
-            logger.info("✅ NER model loaded for %s", mode_label)
-        elif events_active:
-            logger.warning(
-                "⚠️ %s enabled but NER model failed to load",
-                "NER-only mode" if ner_only else "Events pipeline",
+        if pending_onboarding:
+            logger.info(
+                "First-run onboarding pending — deferring Whisper/NER model loading and file watcher until setup completes at /app/onboarding."
             )
-        start_event_cleanup_worker()
-        logger.info("✅ Events cleanup worker started")
+            start_event_cleanup_worker()
+            logger.info("✅ Events cleanup worker started")
+        else:
+            await queue_processor.start()
+            logger.info("✅ Queue processor started")
 
-        if events_active:
-            warn_if_no_monitors_configured()
+            pipe_cfg = getattr(settings.config, "events_pipeline", None)
+            events_active = is_events_pipeline_active(pipe_cfg)
+            ner_only = bool(getattr(pipe_cfg, "ner_only", False)) if pipe_cfg else False
+            mode_label = "NER-only mode" if ner_only else "events pipeline"
+            if ensure_ner_model_loaded():
+                logger.info("✅ NER model loaded for %s", mode_label)
+            elif events_active:
+                logger.warning(
+                    "⚠️ %s enabled but NER model failed to load",
+                    "NER-only mode" if ner_only else "Events pipeline",
+                )
+            start_event_cleanup_worker()
+            logger.info("✅ Events cleanup worker started")
 
-        await watcher_service.start()
-        logger.info("✅ File watcher started")
+            if events_active:
+                warn_if_no_monitors_configured()
+
+            await watcher_service.start()
+            logger.info("✅ File watcher started")
 
         await start_auto_summary_worker()
         logger.info("✅ Auto summaries worker configured")

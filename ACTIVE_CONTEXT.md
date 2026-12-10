@@ -252,3 +252,12 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - `.venv\Scripts\python.exe -m pytest tests/ -q`: **250 passed** (`28.80s`).
   - `npm.cmd --prefix app/frontend run build`: `tsc -b && vite build` passed (`built in 1.58s`).
   - Full Vitest (`npx.cmd vitest run` in `app/frontend`): **16 test files passed (73 tests passed)**.
+
+### 2026-12-09 (Installer Streamlining, OS Guard & Deferred Startup During Onboarding) | Gemini 4 Neon (High) (Windows Dev Workstation)
+- **Work Performed:**
+  - **Deferred Runtime Startup ([`app/main.py`](file:///a:/Scanscribe_Projects/scanscribe/app/main.py), [`app/routes/onboarding.py`](file:///a:/Scanscribe_Projects/scanscribe/app/routes/onboarding.py), [`queue_processor.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/queue_processor.py), [`transcription_engine.py`](file:///a:/Scanscribe_Projects/scanscribe/app/services/transcription_engine.py)):** Extracted `is_onboarding_pending(db)` and updated `lifespan()` to defer Whisper/NER model loading and file watching until onboarding completes or is skipped (`_activate_deferred_runtime()` spawned via `task_manager.spawn` on `/api/onboarding/apply` or `/skip`), so fresh installs boot instantaneously into `/app/onboarding` and load the wizard-chosen models without requiring a restart.
+  - **Streamlined CLI Installers & OS Guard ([`install.sh`](file:///a:/Scanscribe_Projects/scanscribe/install.sh), [`install.ps1`](file:///a:/Scanscribe_Projects/scanscribe/install.ps1), [`README.md`](file:///a:/Scanscribe_Projects/scanscribe/README.md)):** Added a Windows MSYS/MINGW/CYGWIN guard to `install.sh` (pointing Windows users to `install.ps1`) plus `macOS`/`Linux` label detection; removed duplicate interactive Whisper/NER/OpenRouter/Workers/Ingest prompts and premature model downloads from both installers (retaining `--model`/`--ner-model`/`--non-interactive` flags for headless installs); split `--no-deps -e .` and `pytest` installs in `README.md`.
+  - **Tests ([`tests/test_onboarding.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_onboarding.py)):** Added `test_is_onboarding_pending_helper` and `test_onboarding_apply_activates_deferred_runtime_without_restart`.
+- **Verification Performed:**
+  - `install.ps1` PowerShell AST: **0 errors**; `install.sh` `bash -n`: **exit 0** (LF-only verified; Windows shell guard verified exit 1).
+  - `.venv\Scripts\python.exe -m pytest tests/ -q`: **252 passed** (`33.85s`).

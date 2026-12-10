@@ -333,7 +333,8 @@ cd ScanScribe
 # Install dev dependencies with uv
 uv venv
 uv pip install -r requirements.txt
-uv pip install --no-deps -e . "pytest>=8.3.0" "pytest-asyncio>=0.24.0"
+uv pip install --no-deps -e .
+uv pip install "pytest>=8.3.0" "pytest-asyncio>=0.24.0"
 
 # Run test suite
 pytest

@@ -179,6 +179,16 @@ class QueueProcessor:
         # Ensure directories exist
         self.queue_dir.mkdir(parents=True, exist_ok=True)
         self.audio_storage.mkdir(parents=True, exist_ok=True)
+
+    def refresh_from_settings(self) -> None:
+        """Sync queue processor paths and engine config after onboarding settings update."""
+        self.settings = get_settings()
+        self.config = self.settings.config
+        self.queue_dir = self.settings.ingest_dir / "queue"
+        self.audio_storage = Path(self.settings.output_dir)
+        self.queue_dir.mkdir(parents=True, exist_ok=True)
+        self.audio_storage.mkdir(parents=True, exist_ok=True)
+        self.engine.refresh_from_settings()
     
     async def start(self):
         """Start the queue processor."""

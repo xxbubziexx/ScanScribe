@@ -65,6 +65,14 @@ class TranscriptionEngine:
         self.model_path = Path(self.config.model.path) / self.model_name
         self._vad_model = None  # Lazy-loaded Silero VAD
 
+    def refresh_from_settings(self) -> None:
+        """Reload model/device settings before deferred model initialization."""
+        settings = get_settings()
+        self.config = settings.config
+        if self.model is None:
+            self.model_name = self.config.model.name
+            self.model_path = Path(self.config.model.path) / self.model_name
+
     def _resolve_model_target(self) -> str:
         """
         Resolve the model identifier or filesystem path for Whisper.

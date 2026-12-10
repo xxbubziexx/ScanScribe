@@ -264,20 +264,24 @@ def test_onboarding_apply_updates_config_metadata_and_skip(tmp_path):
     try:
         client = TestClient(app)
 
-        res = client.post(
-            "/api/onboarding/apply",
-            json={
-                "source_mode": "sdrtrunk",
-                "whisper_model": "whisper-small.en",
-                "device": "cpu",
-                "workers": 6,
-                "pipeline_mode": "ner_only",
-                "ner_model_path": "./models/incident_NER_public-safety_v1.0.0",
-                "retention_days": 90,
-                "allow_public_registration": False,
-                "restart_if_needed": False,
-            },
-        )
+        mock_qp = MagicMock()
+        mock_qp.running = True
+        with patch("app.routes.onboarding.get_processor", return_value=mock_qp), \
+             patch("app.routes.onboarding.task_manager.spawn"):
+            res = client.post(
+                "/api/onboarding/apply",
+                json={
+                    "source_mode": "sdrtrunk",
+                    "whisper_model": "whisper-small.en",
+                    "device": "cpu",
+                    "workers": 6,
+                    "pipeline_mode": "ner_only",
+                    "ner_model_path": "./models/incident_NER_public-safety_v1.0.0",
+                    "retention_days": 90,
+                    "allow_public_registration": False,
+                    "restart_if_needed": False,
+                },
+            )
         assert res.status_code == 200
         body = res.json()
         assert body["ok"] is True
@@ -309,13 +313,100 @@ def test_onboarding_apply_updates_config_metadata_and_skip(tmp_path):
             db.close()
 
         # Skip endpoint works and persists skipped flag
-        skip_res = client.post("/api/onboarding/skip")
+        with patch("app.routes.onboarding.get_processor", return_value=mock_qp):
+            skip_res = client.post("/api/onboarding/skip")
         assert skip_res.status_code == 200
         assert skip_res.json()["ok"] is True
     finally:
         app.dependency_overrides.clear()
         invalidate_metadata_config_cache()
         OpenRouterRateLimitManager.reset()
+        if original_content is not None:
+            config_path.write_text(original_content, encoding="utf-8")
+        reload_settings()
+        eng.dispose()
+
+
+def test_is_onboarding_pending_helper(tmp_path):
+    """Verify is_onboarding_pending across empty, pending, legacy-claimed, and completed DBs."""
+    from app.routes.onboarding import is_onboarding_pending
+
+    eng, Session = _isolated_db(tmp_path)
+    db = Session()
+    try:
+        assert is_onboarding_pending(db) is True
+
+        db.add(User(username="admin", email="a@example.com", hashed_password="x", is_active=True, is_admin=True))
+        db.commit()
+        assert is_onboarding_pending(db) is False
+
+        db.add(SystemSetting(key="onboarding_completed", value=json.dumps({"completed": False})))
+        db.commit()
+        assert is_onboarding_pending(db) is True
+
+        row = db.query(SystemSetting).filter(SystemSetting.key == "onboarding_completed").first()
+        row.value = json.dumps({"completed": True})
+        db.commit()
+        assert is_onboarding_pending(db) is False
+    finally:
+        db.close()
+        eng.dispose()
+
+
+def test_onboarding_apply_activates_deferred_runtime_without_restart(tmp_path):
+    """When models were deferred at boot (queue_processor.running=False), apply activates runtime immediately."""
+    settings = get_settings()
+    config_path = Path(settings.config_path)
+    original_content = config_path.read_text(encoding="utf-8") if config_path.exists() else None
+
+    eng, Session = _isolated_db(tmp_path)
+    from app.database import get_events_db
+
+    def _override_events_db():
+        s = Session()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    mock_admin = User(id=1, username="admin", is_active=True, is_admin=True)
+    app.dependency_overrides[get_current_admin_user] = lambda: mock_admin
+    app.dependency_overrides[get_events_db] = _override_events_db
+
+    try:
+        client = TestClient(app)
+        mock_qp = MagicMock()
+        mock_qp.running = False
+        spawned = []
+
+        def _fake_spawn(coro, name=None):
+            spawned.append(name)
+            coro.close()
+            return MagicMock()
+
+        with patch("app.routes.onboarding.get_processor", return_value=mock_qp), \
+             patch("app.routes.onboarding.task_manager.spawn", side_effect=_fake_spawn):
+            res = client.post(
+                "/api/onboarding/apply",
+                json={
+                    "source_mode": "scanner_controller",
+                    "whisper_model": "whisper-small.en-police-radio",
+                    "device": "cpu",
+                    "workers": 4,
+                    "pipeline_mode": "full",
+                    "ner_model_path": "./models/incident_NER_public-safety_v1.0.0",
+                    "restart_if_needed": True,
+                },
+            )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        assert body["requires_restart"] is False
+        assert body["restarting"] is False
+        assert "onboarding-activate-runtime" in spawned
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_metadata_config_cache()
         if original_content is not None:
             config_path.write_text(original_content, encoding="utf-8")
         reload_settings()
