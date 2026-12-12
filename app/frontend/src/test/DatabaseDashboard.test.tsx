@@ -7,6 +7,8 @@ import { DataExplorerLayout } from '@/pages/DataExplorer/DataExplorerLayout'
 import { EntityClassificationPage } from '@/pages/DataExplorer/EntityClassificationPage'
 import { DatabasePage } from '@/pages/Database/DatabasePage'
 import { EntitiesTable } from '@/pages/DataExplorer/Tables/EntitiesTable'
+import { EventsTable } from '@/pages/DataExplorer/Tables/EventsTable'
+import { DatasetPage } from '@/pages/DataExplorer/DatasetPage'
 import { maintenanceApi } from '@/lib/maintenance'
 import { buildListParams, downloadBulkAudioZip, logsApi } from '@/lib/logs'
 import { downloadEntitiesCsv, eventsApi } from '@/lib/events'
@@ -32,10 +34,13 @@ vi.mock('@/lib/logs', () => ({
     activeDates: vi.fn(),
     delete: vi.fn(),
     bulkDelete: vi.fn(),
+    unreview: vi.fn(),
+    clearReviewed: vi.fn(),
   },
   downloadLogsExport: vi.fn(),
   downloadBulkAudioZip: vi.fn(),
   downloadAudioFile: vi.fn(),
+  downloadDatasetExport: vi.fn(),
 }))
 
 vi.mock('@/lib/events', () => ({
@@ -44,8 +49,10 @@ vi.mock('@/lib/events', () => ({
     nerLabels: vi.fn(),
     entities: vi.fn(),
     spanStore: vi.fn(),
+    list: vi.fn(),
   },
   downloadEntitiesCsv: vi.fn(),
+  downloadEventsExportHeaders: vi.fn(),
 }))
 
 function wrap(ui: React.ReactElement, initialEntries = ['/data/logs']) {
@@ -703,5 +710,176 @@ describe('Database Workbench Suite', () => {
     expect(await screen.findByPlaceholderText('UID / alias…')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('MOSWIN…')).toBeInTheDocument()
     expect(await screen.findByText('Unit 42 (49004)')).toBeInTheDocument()
+  })
+
+  it('supports asc/desc column header sorting with ml-1 text-gray-600 indicators across all Schema tables', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-05'] })
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['FIRE-DISP'] })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [
+        {
+          id: 901,
+          filename: 'sort_test.wav',
+          timestamp: '2026-12-05T12:00:00Z',
+          talkgroup: 'FIRE-DISP',
+          transcript: 'Engine 1 responding',
+          duration: 5.0,
+          file_size: 2048,
+          audio_path: 'file not saved',
+          confidence: 0.91,
+          log_date: '2026-12-05',
+          is_reviewed: true,
+          corrected_transcript: 'Engine 1 responding',
+          created_at: '2026-12-05T12:00:00Z',
+        },
+      ],
+    })
+    vi.mocked(eventsApi.monitors).mockResolvedValue([
+      { id: 1, name: 'Fire Dept', enabled: true, talkgroup_ids: ['FIRE-DISP'], start_event_labels: ['EVT_TYPE'] },
+    ])
+    vi.mocked(eventsApi.nerLabels).mockResolvedValue({
+      labels: ['UNIT'],
+      seq_labels: ['INITIAL_DISPATCH'],
+    })
+    vi.mocked(eventsApi.spanStore).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 77,
+          monitor_id: 1,
+          talkgroup: 'FIRE-DISP',
+          log_entry_id: 901,
+          transcript: 'Engine 1 responding',
+          evt_type: 'structure fire',
+          units: 'Engine 1',
+          locations: null,
+          addresses: null,
+          status: null,
+          time_mentions: null,
+          seq_label: 'INITIAL_DISPATCH',
+          seq_score: 0.95,
+          suppressed_by_noise: false,
+          created_at: '2026-12-05T12:00:00Z',
+          attached_event_ids: [],
+          observations: [],
+        },
+      ],
+    })
+    vi.mocked(eventsApi.entities).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 801,
+          span_store_id: 77,
+          monitor_id: 1,
+          talkgroup: 'FIRE-DISP',
+          log_entry_id: 901,
+          ts: '2026-12-05T12:00:00Z',
+          label: 'UNIT',
+          canonical: 'Engine 1',
+          raw: 'Engine 1',
+          confidence: 0.95,
+          seq_label: 'INITIAL_DISPATCH',
+          seq_score: 0.95,
+        },
+      ],
+    })
+    vi.mocked(eventsApi.list).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: 1,
+          event_id: 'evt_001',
+          monitor_id: 1,
+          status: 'open',
+          event_type: 'Structure Fire',
+          broadcast_type: null,
+          location: '100 Main St',
+          latitude: null,
+          longitude: null,
+          resolved_address: null,
+          units: 'Engine 1',
+          status_detail: null,
+          original_transcription: 'Engine 1 responding',
+          summary: null,
+          created_at: '2026-12-05T12:00:00Z',
+          incident_at: null,
+          closed_at: null,
+          spans_attached: 2,
+          talkgroup: 'FIRE-DISP',
+        },
+      ],
+    })
+
+    // 1. Transmissions (DatabasePage)
+    const dbRender = wrap(<DatabasePage />, ['/data/logs'])
+    const dbConfHeader1 = await screen.findByRole('columnheader', { name: /Conf\./i })
+    expect(dbConfHeader1.querySelector('span.ml-1.text-gray-600')).toHaveTextContent('↕')
+    fireEvent.click(dbConfHeader1)
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'confidence', sortOrder: 'desc' }),
+      )
+    })
+    const dbConfHeader2 = await screen.findByRole('columnheader', { name: /Conf\./i })
+    fireEvent.click(dbConfHeader2)
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'confidence', sortOrder: 'asc' }),
+      )
+    })
+    const dbConfHeaderFinal = await screen.findByRole('columnheader', { name: /Conf\./i })
+    expect(dbConfHeaderFinal).toHaveAttribute('aria-sort', 'ascending')
+    expect((screen.getByLabelText('Sort') as HTMLSelectElement).value).toBe('confidence:asc')
+    dbRender.unmount()
+
+    // 2. Entity Classification (By Transmission + By Entity)
+    const ecRender = wrap(<EntityClassificationPage />, ['/data/classifications'])
+    const spanNerHeader = await screen.findByRole('columnheader', { name: /Extracted NER/i })
+    expect(spanNerHeader.querySelector('span.ml-1.text-gray-600')).toHaveTextContent('↕')
+    fireEvent.click(spanNerHeader)
+    await waitFor(() => {
+      expect(eventsApi.spanStore).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'ner_count', sortOrder: 'desc' }),
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'By Entity' }))
+    const entCallClassHeader = await screen.findByRole('columnheader', { name: /Call Class/i })
+    expect(entCallClassHeader.querySelector('span.ml-1.text-gray-600')).toHaveTextContent('↕')
+    fireEvent.click(entCallClassHeader)
+    await waitFor(() => {
+      expect(eventsApi.entities).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'seq_score', sortOrder: 'desc' }),
+      )
+    })
+    ecRender.unmount()
+
+    // 3. Events (EventsTable)
+    const evRender = wrap(<EventsTable />, ['/data/events'])
+    const evSpansHeader = await screen.findByRole('columnheader', { name: /Spans/i })
+    expect(evSpansHeader.querySelector('span.ml-1.text-gray-600')).toHaveTextContent('↕')
+    fireEvent.click(evSpansHeader)
+    await waitFor(() => {
+      expect(eventsApi.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'spans_attached', sortOrder: 'desc' }),
+      )
+    })
+    evRender.unmount()
+
+    // 4. Fine-Tuning Dataset (DatasetPage)
+    const dsRender = wrap(<DatasetPage />, ['/data/dataset'])
+    const dsTranscriptHeader = await screen.findByRole('columnheader', { name: /Reviewed Transcript/i })
+    expect(dsTranscriptHeader.querySelector('span.ml-1.text-gray-600')).toHaveTextContent('↕')
+    fireEvent.click(dsTranscriptHeader)
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sortBy: 'reviewed_transcript', sortOrder: 'desc', is_reviewed: true }),
+      )
+    })
+    dsRender.unmount()
   })
 })

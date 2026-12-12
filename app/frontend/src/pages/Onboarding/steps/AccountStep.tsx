@@ -141,7 +141,7 @@ export function AccountStep({ claimed, minPasswordLength, onNext }: AccountStepP
       <div>
         <h2 className="text-lg font-semibold text-white">Create Your Station Admin Account</h2>
         <p className="mt-1 text-sm text-slate-400">
-          This first account claims administrator access. Once created, public self-registration closes automatically — you can add viewer or uploader accounts anytime in <strong className="text-slate-200">Users</strong>.
+          This first account claims administrator access. Once created, public self-registration closes automatically — you can add viewer or uploader accounts anytime in <strong className="text-slate-200">Settings → Users</strong>.
         </p>
       </div>
 

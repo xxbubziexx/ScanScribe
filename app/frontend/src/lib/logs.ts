@@ -35,6 +35,7 @@ function buildListParams(args: {
   dateFrom: string
   dateTo: string
   sortBy: string
+  sortOrder?: 'asc' | 'desc'
   is_reviewed?: boolean
 }): URLSearchParams {
   const sp = new URLSearchParams()
@@ -48,6 +49,7 @@ function buildListParams(args: {
   if (args.dateTo) sp.set('date_to', args.dateTo)
   if (args.is_reviewed !== undefined) sp.set('is_reviewed', String(args.is_reviewed))
   sp.set('sort_by', args.sortBy)
+  if (args.sortOrder) sp.set('sort_order', args.sortOrder)
   return sp
 }
 

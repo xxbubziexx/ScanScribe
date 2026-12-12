@@ -50,7 +50,10 @@ async def list_events(
     q: Optional[str] = Query(None, max_length=500, description="Search in summary, location, units, transcript"),
     date_from: Optional[str] = Query(None, description="Start date (YYYY-MM-DD) inclusive"),
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD) inclusive"),
-    sort_by: Optional[str] = Query("updated_at", pattern="^(id|event_id|created_at|updated_at|closed_at|status|event_type|location)$"),
+    sort_by: Optional[str] = Query(
+        "updated_at",
+        pattern="^(id|event_id|created_at|updated_at|closed_at|status|event_type|location|monitor|units|spans_attached)$",
+    ),
     sort_order: Optional[str] = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -82,18 +85,46 @@ async def list_events(
         )
     total: int = query.count()
 
-    if sort_by == "updated_at":
+    is_asc = (sort_order or "desc").lower() == "asc"
+    sort_key = sort_by or "updated_at"
+    if sort_key == "updated_at":
         sort_col = func.coalesce(Event.updated_at, Event.created_at)
-        if (sort_order or "desc").lower() == "asc":
-            query = query.order_by(sort_col.asc(), Event.id.asc())
-        else:
-            query = query.order_by(sort_col.desc(), Event.id.desc())
+        query = query.order_by(
+            sort_col.asc() if is_asc else sort_col.desc(),
+            Event.id.asc() if is_asc else Event.id.desc(),
+        )
+    elif sort_key == "monitor":
+        query = query.outerjoin(Monitor, Event.monitor_id == Monitor.id)
+        sort_col = func.coalesce(Monitor.name, "")
+        query = query.order_by(
+            sort_col.asc() if is_asc else sort_col.desc(),
+            Event.id.asc() if is_asc else Event.id.desc(),
+        )
+    elif sort_key == "units":
+        sort_col = func.nullif(func.nullif(Event.units, "[]"), "")
+        query = query.order_by(
+            sort_col.asc().nullslast() if is_asc else sort_col.desc().nullslast(),
+            Event.id.asc() if is_asc else Event.id.desc(),
+        )
+    elif sort_key == "spans_attached":
+        sort_col = (
+            events_db.query(func.count(EventTranscriptLink.id))
+            .filter(EventTranscriptLink.event_id == Event.id)
+            .correlate(Event)
+            .scalar_subquery()
+        )
+        query = query.order_by(
+            sort_col.asc() if is_asc else sort_col.desc(),
+            Event.id.asc() if is_asc else Event.id.desc(),
+        )
+    elif sort_key == "id":
+        query = query.order_by(Event.id.asc() if is_asc else Event.id.desc())
     else:
-        col = getattr(Event, sort_by or "updated_at", Event.updated_at)
-        if (sort_order or "desc").lower() == "asc":
-            query = query.order_by(col.asc(), Event.id.asc())
-        else:
-            query = query.order_by(col.desc(), Event.id.desc())
+        col = getattr(Event, sort_key, Event.updated_at)
+        query = query.order_by(
+            col.asc().nullslast() if is_asc else col.desc().nullslast(),
+            Event.id.asc() if is_asc else Event.id.desc(),
+        )
 
     events = query.offset(offset).limit(limit).all()
     event_ids = [e.id for e in events]

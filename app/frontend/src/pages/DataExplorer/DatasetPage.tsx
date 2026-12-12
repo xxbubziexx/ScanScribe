@@ -5,7 +5,7 @@ import { useToast } from '@/context/ToastContext'
 import { buildListParams, downloadAudioFile, downloadDatasetExport, logsApi } from '@/lib/logs'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { errorMessage } from '@/types/api'
-import type { LogListEntry, LogsSortBy } from '@/types/logs'
+import type { LogListEntry, LogsSortBy, LogsSortOrder } from '@/types/logs'
 import { LogExpandedRow } from '@/pages/Database/components/LogExpandedRow'
 import { ColResizeHandle, useResizableColumns } from './hooks/useResizableColumns'
 
@@ -19,11 +19,15 @@ const DEFAULT_COL_WIDTHS = {
 
 type DatasetCol = keyof typeof DEFAULT_COL_WIDTHS
 
-const SORT_OPTIONS: { value: LogsSortBy; label: string }[] = [
-  { value: 'timestamp_desc', label: 'Newest first' },
-  { value: 'timestamp_asc', label: 'Oldest first' },
-  { value: 'filename', label: 'Filename' },
-  { value: 'talkgroup', label: 'Talkgroup' },
+const SORT_OPTIONS: { value: `${LogsSortBy}:${LogsSortOrder}`; label: string }[] = [
+  { value: 'timestamp:desc', label: 'Newest first' },
+  { value: 'timestamp:asc', label: 'Oldest first' },
+  { value: 'talkgroup:asc', label: 'Talkgroup (A-Z)' },
+  { value: 'talkgroup:desc', label: 'Talkgroup (Z-A)' },
+  { value: 'filename:asc', label: 'Filename (A-Z)' },
+  { value: 'filename:desc', label: 'Filename (Z-A)' },
+  { value: 'reviewed_transcript:asc', label: 'Reviewed Transcript (A-Z)' },
+  { value: 'reviewed_transcript:desc', label: 'Reviewed Transcript (Z-A)' },
 ]
 
 const PAGE_SIZES = [25, 50, 100] as const
@@ -45,7 +49,8 @@ export function DatasetPage() {
     staleTime: 5 * 60_000,
   })
   const activeDateList = activeDatesQuery.data?.dates
-  const [sortBy, setSortBy] = useState<LogsSortBy>('timestamp_desc')
+  const [sortBy, setSortBy] = useState<LogsSortBy>('timestamp')
+  const [sortOrder, setSortOrder] = useState<LogsSortOrder>('desc')
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
@@ -67,11 +72,28 @@ export function DatasetPage() {
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedSearch, dateFrom, dateTo, sortBy, pageSize])
+  }, [debouncedSearch, dateFrom, dateTo, sortBy, sortOrder, pageSize])
 
   useEffect(() => {
     setExpandedId(null)
-  }, [page, pageSize, debouncedSearch, dateFrom, dateTo, sortBy])
+  }, [page, pageSize, debouncedSearch, dateFrom, dateTo, sortBy, sortOrder])
+
+  const toggleSort = useCallback(
+    (col: LogsSortBy) => {
+      if (sortBy === col) {
+        setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+      } else {
+        setSortBy(col)
+        setSortOrder('desc')
+      }
+    },
+    [sortBy],
+  )
+
+  const renderSortIndicator = (col: LogsSortBy) => {
+    if (sortBy !== col) return <span className="ml-1 text-gray-600">↕</span>
+    return <span className="ml-1 text-pink-400">{sortOrder === 'asc' ? '▲' : '▼'}</span>
+  }
 
   const query = useQuery({
     queryKey: [
@@ -82,6 +104,7 @@ export function DatasetPage() {
       dateFrom,
       dateTo,
       sortBy,
+      sortOrder,
     ],
     queryFn: () =>
       logsApi.list(
@@ -92,6 +115,7 @@ export function DatasetPage() {
           dateFrom,
           dateTo,
           sortBy,
+          sortOrder,
           is_reviewed: true,
         }),
       ),
@@ -239,8 +263,12 @@ export function DatasetPage() {
           <select
             id="dataset-sort"
             className="ss-select h-8 min-w-[9.5rem] text-xs"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as LogsSortBy)}
+            value={`${sortBy}:${sortOrder}`}
+            onChange={(e) => {
+              const [col, dir] = e.target.value.split(':') as [LogsSortBy, LogsSortOrder]
+              setSortBy(col)
+              setSortOrder(dir)
+            }}
           >
             {SORT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -360,8 +388,12 @@ export function DatasetPage() {
                     aria-label="Select all dataset spans on this page"
                   />
                 </th>
-                <th>
-                  Time
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('timestamp')}
+                  aria-sort={sortBy === 'timestamp' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Time {renderSortIndicator('timestamp')}
                   <ColResizeHandle
                     col="time"
                     label="Time"
@@ -370,8 +402,12 @@ export function DatasetPage() {
                     onDoubleClick={() => resetColumn('time')}
                   />
                 </th>
-                <th>
-                  Talkgroup
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('talkgroup')}
+                  aria-sort={sortBy === 'talkgroup' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Talkgroup {renderSortIndicator('talkgroup')}
                   <ColResizeHandle
                     col="talkgroup"
                     label="Talkgroup"
@@ -380,8 +416,12 @@ export function DatasetPage() {
                     onDoubleClick={() => resetColumn('talkgroup')}
                   />
                 </th>
-                <th>
-                  Filename
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('filename')}
+                  aria-sort={sortBy === 'filename' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Filename {renderSortIndicator('filename')}
                   <ColResizeHandle
                     col="filename"
                     label="Filename"
@@ -390,8 +430,12 @@ export function DatasetPage() {
                     onDoubleClick={() => resetColumn('filename')}
                   />
                 </th>
-                <th>
-                  Reviewed Transcript
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('reviewed_transcript')}
+                  aria-sort={sortBy === 'reviewed_transcript' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Reviewed Transcript {renderSortIndicator('reviewed_transcript')}
                   <ColResizeHandle
                     col="transcript"
                     label="Reviewed Transcript"

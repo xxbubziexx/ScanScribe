@@ -684,3 +684,167 @@ def test_modernbert_classification_api_filters_logs_and_csv(db_ctx):
     assert logs_by_id[disp_log_id]["classification"]["seq_label"] == "INITIAL_DISPATCH"
     assert logs_by_id[disp_log_id]["classification"]["entities"]["UNIT"] == ["3104"]
     assert logs_by_id[plain_log_id]["classification"] is None
+
+
+def test_schema_tables_column_sorting(db_ctx):
+    """All Database Schema list endpoints support asc/desc sorting across every column."""
+    Session, _ = db_ctx
+    db = Session()
+    try:
+        t0 = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+        mon_a = Monitor(name="Alpha Dispatch", enabled=True, talkgroup_ids='["FIRE"]', keyword_config='["EVT_TYPE"]')
+        mon_b = Monitor(name="Zulu EMS", enabled=True, talkgroup_ids='["EMS"]', keyword_config='["EVT_TYPE"]')
+        db.add_all([mon_a, mon_b])
+        db.flush()
+
+        log_a = LogEntry(
+            filename="alpha.wav",
+            timestamp=t0,
+            log_date="2026-12-01",
+            duration=4.0,
+            file_size=1000,
+            transcript="Zebra call",
+            confidence=0.60,
+            talkgroup="FIRE",
+            is_reviewed=True,
+            corrected_transcript="Beta corrected",
+            is_deleted=False,
+        )
+        log_b = LogEntry(
+            filename="zulu.wav",
+            timestamp=t0 + timedelta(minutes=5),
+            log_date="2026-12-01",
+            duration=15.0,
+            file_size=5000,
+            transcript="Alpha call",
+            confidence=0.95,
+            talkgroup="EMS",
+            is_reviewed=True,
+            corrected_transcript="Alpha corrected",
+            is_deleted=False,
+        )
+        db.add_all([log_a, log_b])
+        db.flush()
+
+        sp_a = SpanStore(
+            monitor_id=mon_b.id,
+            talkgroup="EMS",
+            transcript="Zulu span transcript",
+            log_entry_id=log_b.id,
+            seq_label="UNIT_TO_DISPATCH",
+            seq_score=0.55,
+            created_at=t0,
+        )
+        sp_b = SpanStore(
+            monitor_id=mon_a.id,
+            talkgroup="FIRE",
+            transcript="Alpha span transcript",
+            log_entry_id=log_a.id,
+            seq_label="INITIAL_DISPATCH",
+            seq_score=0.98,
+            created_at=t0 + timedelta(minutes=5),
+        )
+        db.add_all([sp_a, sp_b])
+        db.flush()
+
+        db.add_all([
+            EntityObservation(
+                span_store_id=sp_a.id,
+                monitor_id=mon_b.id,
+                talkgroup="EMS",
+                log_entry_id=log_b.id,
+                ts=t0,
+                label="UNIT",
+                canonical="Medic 1",
+                raw="Medic 1",
+                confidence=0.70,
+            ),
+            EntityObservation(
+                span_store_id=sp_b.id,
+                monitor_id=mon_a.id,
+                talkgroup="FIRE",
+                log_entry_id=log_a.id,
+                ts=t0 + timedelta(minutes=5),
+                label="ADDRESS",
+                canonical="100 Oak St",
+                raw="100 Oak St",
+                confidence=0.99,
+            ),
+            EntityObservation(
+                span_store_id=sp_b.id,
+                monitor_id=mon_a.id,
+                talkgroup="FIRE",
+                log_entry_id=log_a.id,
+                ts=t0 + timedelta(minutes=6),
+                label="EVT_TYPE",
+                canonical="fire",
+                raw="fire",
+                confidence=0.91,
+            ),
+        ])
+
+        ev1 = Event(
+            event_id="evt_z_1",
+            monitor_id=mon_b.id,
+            status="open",
+            event_type="Medical",
+            location="South Rd",
+            units="Medic 1",
+            created_at=t0,
+        )
+        ev2 = Event(
+            event_id="evt_a_2",
+            monitor_id=mon_a.id,
+            status="closed",
+            event_type="Fire",
+            location="North Ave",
+            units="Engine 9",
+            created_at=t0 + timedelta(minutes=5),
+        )
+        db.add_all([ev1, ev2])
+        db.flush()
+
+        db.add_all([
+            EventTranscriptLink(event_id=ev1.id, log_entry_id=log_b.id),
+            EventTranscriptLink(event_id=ev2.id, log_entry_id=log_a.id),
+            EventTranscriptLink(event_id=ev2.id, log_entry_id=log_b.id),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    client = TestClient(app)
+
+    # 1. /api/logs sort_by + sort_order + legacy values
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "timestamp_asc"}).json()["logs"]] == ["alpha.wav", "zulu.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "duration", "sort_order": "asc"}).json()["logs"]] == ["alpha.wav", "zulu.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "duration", "sort_order": "desc"}).json()["logs"]] == ["zulu.wav", "alpha.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "file_size", "sort_order": "desc"}).json()["logs"]] == ["zulu.wav", "alpha.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "confidence", "sort_order": "asc"}).json()["logs"]] == ["alpha.wav", "zulu.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "transcript", "sort_order": "asc"}).json()["logs"]] == ["zulu.wav", "alpha.wav"]
+    assert [r["filename"] for r in client.get("/api/logs", params={"sort_by": "reviewed_transcript", "sort_order": "asc"}).json()["logs"]] == ["zulu.wav", "alpha.wav"]
+
+    # 2. /api/events/span-store new sort keys
+    assert [r["talkgroup"] for r in client.get("/api/events/span-store", params={"sort_by": "monitor", "sort_order": "asc"}).json()["items"]] == ["FIRE", "EMS"]
+    assert [r["talkgroup"] for r in client.get("/api/events/span-store", params={"sort_by": "ner_count", "sort_order": "desc"}).json()["items"]] == ["FIRE", "EMS"]
+    assert [r["talkgroup"] for r in client.get("/api/events/span-store", params={"sort_by": "transcript", "sort_order": "asc"}).json()["items"]] == ["FIRE", "EMS"]
+    assert [r["talkgroup"] for r in client.get("/api/events/span-store", params={"sort_by": "linked_events", "sort_order": "desc"}).json()["items"]] == ["EMS", "FIRE"]
+
+    # 3. /api/events/entities new sort keys (including hide_noise=true to guard duplicate SpanStore join)
+    r_ent_mon = client.get("/api/events/entities", params={"sort_by": "monitor", "sort_order": "asc"})
+    assert r_ent_mon.status_code == 200
+    assert r_ent_mon.json()["items"][0]["talkgroup"] == "FIRE"
+    assert r_ent_mon.json()["items"][-1]["talkgroup"] == "EMS"
+
+    r_ent_seq = client.get(
+        "/api/events/entities",
+        params={"sort_by": "seq_score", "sort_order": "desc", "hide_noise": "true"},
+    )
+    assert r_ent_seq.status_code == 200
+    assert r_ent_seq.json()["items"][0]["seq_score"] == pytest.approx(0.98)
+
+    # 4. /api/events new sort keys
+    assert [r["event_id"] for r in client.get("/api/events/events", params={"sort_by": "monitor", "sort_order": "asc"}).json()["items"]] == ["evt_a_2", "evt_z_1"]
+    assert [r["event_id"] for r in client.get("/api/events/events", params={"sort_by": "units", "sort_order": "asc"}).json()["items"]] == ["evt_a_2", "evt_z_1"]
+    assert [r["event_id"] for r in client.get("/api/events/events", params={"sort_by": "spans_attached", "sort_order": "desc"}).json()["items"]] == ["evt_a_2", "evt_z_1"]
+

@@ -142,7 +142,7 @@ export function ReviewStep({
             <span>
               <strong className="block text-white">Allow open public registration</strong>
               <span className="text-slate-400">
-                Keep unchecked for private or LAN stations; add users manually in Users instead.
+                Keep unchecked for private or LAN stations; add users manually in Settings → Users instead.
               </span>
             </span>
           </label>

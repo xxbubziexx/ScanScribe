@@ -1,7 +1,7 @@
 import './configureMonaco'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import Editor from '@monaco-editor/react'
+import Editor, { type OnMount } from '@monaco-editor/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
@@ -13,6 +13,7 @@ import {
 } from '@/lib/settings'
 import { errorMessage } from '@/types/api'
 import { MetadataSettingsPanel } from './MetadataSettingsPanel'
+import { UsersSettingsPanel } from './UsersSettingsPanel'
 
 function formatStorageSize(stats: AudioStorageStats): string {
   if (stats.total_size_gb >= 1) return `${stats.total_size_gb} GB`
@@ -27,9 +28,9 @@ export function SettingsPage() {
   const isAdmin = user?.is_admin === true
 
   const rawTab = searchParams.get('tab')
-  const activeTab: 'config' | 'metadata' | 'storage' =
-    rawTab === 'metadata' || rawTab === 'storage' ? rawTab : 'config'
-  const setActiveTab = (tab: 'config' | 'metadata' | 'storage') => {
+  const activeTab: 'config' | 'metadata' | 'storage' | 'users' =
+    rawTab === 'metadata' || rawTab === 'storage' || rawTab === 'users' ? rawTab : 'config'
+  const setActiveTab = (tab: 'config' | 'metadata' | 'storage' | 'users') => {
     const next = new URLSearchParams(searchParams)
     if (tab === 'config') next.delete('tab')
     else next.set('tab', tab)
@@ -37,6 +38,8 @@ export function SettingsPage() {
   }
 
   const [yaml, setYaml] = useState<string>('')
+  const [editorHeight, setEditorHeight] = useState<number>(480)
+  const editorSizeSubRef = useRef<{ dispose: () => void } | null>(null)
   const [needsRestart, setNeedsRestart] = useState(false)
   const [statusBanner, setStatusBanner] = useState<{
     message: string
@@ -94,6 +97,23 @@ export function SettingsPage() {
     queryFn: () => settingsApi.audioStorageStats(),
     staleTime: 30_000,
   })
+
+  useEffect(() => {
+    return () => {
+      editorSizeSubRef.current?.dispose()
+      editorSizeSubRef.current = null
+    }
+  }, [])
+
+  const handleEditorMount = useCallback<OnMount>((editor) => {
+    const syncHeight = () => {
+      const nextHeight = Math.max(360, Math.ceil(editor.getContentHeight()) + 16)
+      setEditorHeight(nextHeight)
+    }
+    editorSizeSubRef.current?.dispose()
+    editorSizeSubRef.current = editor.onDidContentSizeChange(syncHeight)
+    syncHeight()
+  }, [])
 
   const [autoRestart, setAutoRestart] = useState(true)
 
@@ -271,6 +291,7 @@ export function SettingsPage() {
             ['config', 'Configuration (YAML)'],
             ['metadata', 'File Metadata & Unit IDs'],
             ['storage', 'Storage & Retention'],
+            ['users', 'Users & Access'],
           ] as const
         ).map(([tabKey, tabLabel]) => {
           const selected = activeTab === tabKey
@@ -357,10 +378,11 @@ export function SettingsPage() {
           <p className="p-4 text-sm text-gray-500">Loading editor…</p>
         ) : (
           <Editor
-            height="min(56vh, 520px)"
+            height={editorHeight}
             language="yaml"
             theme="vs-dark"
             value={yaml}
+            onMount={handleEditorMount}
             onChange={(v) => setYaml(v ?? '')}
             options={{
               fontSize: 14,
@@ -370,6 +392,14 @@ export function SettingsPage() {
               tabSize: 2,
               insertSpaces: true,
               automaticLayout: true,
+              overviewRulerLanes: 0,
+              hideCursorInOverviewRuler: true,
+              scrollbar: {
+                vertical: 'hidden',
+                horizontal: 'auto',
+                handleMouseWheel: false,
+                alwaysConsumeMouseWheel: false,
+              },
             }}
           />
         )}
@@ -537,6 +567,8 @@ export function SettingsPage() {
       </section>
       </>
       )}
+
+      {activeTab === 'users' && <UsersSettingsPanel />}
     </div>
   )
 }

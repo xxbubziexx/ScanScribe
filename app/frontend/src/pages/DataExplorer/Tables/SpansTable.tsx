@@ -466,7 +466,11 @@ export function SpansTable({
             <thead>
               <tr>
                 <th className="w-8" />
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('id')}
+                  aria-sort={sortBy === 'id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   ID {renderSortIndicator('id')}
                   <ColResizeHandle
                     col="id"
@@ -476,8 +480,12 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('id')}
                   />
                 </th>
-                <th>
-                  Monitor
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('monitor')}
+                  aria-sort={sortBy === 'monitor' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Monitor {renderSortIndicator('monitor')}
                   <ColResizeHandle
                     col="monitor"
                     label="Monitor"
@@ -486,7 +494,11 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('monitor')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('log_entry_id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('log_entry_id')}
+                  aria-sort={sortBy === 'log_entry_id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Log Entry {renderSortIndicator('log_entry_id')}
                   <ColResizeHandle
                     col="log_entry"
@@ -496,7 +508,11 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('log_entry')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('talkgroup')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('talkgroup')}
+                  aria-sort={sortBy === 'talkgroup' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Talkgroup {renderSortIndicator('talkgroup')}
                   <ColResizeHandle
                     col="talkgroup"
@@ -506,7 +522,11 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('talkgroup')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('seq_score')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('seq_score')}
+                  aria-sort={sortBy === 'seq_score' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Call Class {renderSortIndicator('seq_score')}
                   <ColResizeHandle
                     col="seq_class"
@@ -516,8 +536,12 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('seq_class')}
                   />
                 </th>
-                <th>
-                  Extracted NER
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('ner_count')}
+                  aria-sort={sortBy === 'ner_count' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Extracted NER {renderSortIndicator('ner_count')}
                   <ColResizeHandle
                     col="ner"
                     label="Extracted NER"
@@ -526,8 +550,12 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('ner')}
                   />
                 </th>
-                <th>
-                  Transcript
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('transcript')}
+                  aria-sort={sortBy === 'transcript' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Transcript {renderSortIndicator('transcript')}
                   <ColResizeHandle
                     col="transcript"
                     label="Transcript"
@@ -536,8 +564,12 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('transcript')}
                   />
                 </th>
-                <th>
-                  Linked Incidents
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('linked_events')}
+                  aria-sort={sortBy === 'linked_events' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Linked Incidents {renderSortIndicator('linked_events')}
                   <ColResizeHandle
                     col="events"
                     label="Linked Incidents"
@@ -546,7 +578,11 @@ export function SpansTable({
                     onDoubleClick={() => resetColumn('events')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('created_at')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('created_at')}
+                  aria-sort={sortBy === 'created_at' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Created {renderSortIndicator('created_at')}
                   <ColResizeHandle
                     col="created"

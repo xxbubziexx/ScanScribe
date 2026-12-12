@@ -12,7 +12,7 @@ import {
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { TalkgroupMultiSelect } from '@/components/database/TalkgroupMultiSelect'
 import { errorMessage } from '@/types/api'
-import type { LogsSortBy } from '@/types/logs'
+import type { LogsSortBy, LogsSortOrder } from '@/types/logs'
 
 import { LogRow } from './components/LogRow'
 import { LogExpandedRow } from './components/LogExpandedRow'
@@ -33,11 +33,21 @@ const DEFAULT_COL_WIDTHS = {
 
 type TransmissionsCol = keyof typeof DEFAULT_COL_WIDTHS
 
-const SORT_OPTIONS: { value: LogsSortBy; label: string }[] = [
-  { value: 'timestamp_desc', label: 'Newest first' },
-  { value: 'timestamp_asc', label: 'Oldest first' },
-  { value: 'filename', label: 'Filename' },
-  { value: 'talkgroup', label: 'Talkgroup' },
+const SORT_OPTIONS: { value: `${LogsSortBy}:${LogsSortOrder}`; label: string }[] = [
+  { value: 'timestamp:desc', label: 'Newest first' },
+  { value: 'timestamp:asc', label: 'Oldest first' },
+  { value: 'talkgroup:asc', label: 'Talkgroup (A-Z)' },
+  { value: 'talkgroup:desc', label: 'Talkgroup (Z-A)' },
+  { value: 'filename:asc', label: 'Filename (A-Z)' },
+  { value: 'filename:desc', label: 'Filename (Z-A)' },
+  { value: 'transcript:asc', label: 'Transcript (A-Z)' },
+  { value: 'transcript:desc', label: 'Transcript (Z-A)' },
+  { value: 'duration:desc', label: 'Duration (High-Low)' },
+  { value: 'duration:asc', label: 'Duration (Low-High)' },
+  { value: 'file_size:desc', label: 'Size (High-Low)' },
+  { value: 'file_size:asc', label: 'Size (Low-High)' },
+  { value: 'confidence:desc', label: 'Confidence (High-Low)' },
+  { value: 'confidence:asc', label: 'Confidence (Low-High)' },
 ]
 
 const PAGE_SIZES = [25, 50, 100] as const
@@ -78,7 +88,8 @@ export function DatabasePage() {
   })
   const talkgroupList = talkgroupsQuery.data?.talkgroups ?? []
 
-  const [sortBy, setSortBy] = useState<LogsSortBy>('timestamp_desc')
+  const [sortBy, setSortBy] = useState<LogsSortBy>('timestamp')
+  const [sortOrder, setSortOrder] = useState<LogsSortOrder>('desc')
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
@@ -105,11 +116,28 @@ export function DatabasePage() {
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy, pageSize])
+  }, [debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy, sortOrder, pageSize])
 
   useEffect(() => {
     setExpandedId(null)
-  }, [page, pageSize, debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy])
+  }, [page, pageSize, debouncedSearch, selectedTalkgroups, debouncedRadioId, debouncedSystem, dateFrom, dateTo, sortBy, sortOrder])
+
+  const toggleSort = useCallback(
+    (col: LogsSortBy) => {
+      if (sortBy === col) {
+        setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+      } else {
+        setSortBy(col)
+        setSortOrder('desc')
+      }
+    },
+    [sortBy],
+  )
+
+  const renderSortIndicator = (col: LogsSortBy) => {
+    if (sortBy !== col) return <span className="ml-1 text-gray-600">↕</span>
+    return <span className="ml-1 text-amber-400">{sortOrder === 'asc' ? '▲' : '▼'}</span>
+  }
 
   const query = useQuery({
     queryKey: [
@@ -123,6 +151,7 @@ export function DatabasePage() {
       dateFrom,
       dateTo,
       sortBy,
+      sortOrder,
     ],
     queryFn: () =>
       logsApi.list(
@@ -136,6 +165,7 @@ export function DatabasePage() {
           dateFrom,
           dateTo,
           sortBy,
+          sortOrder,
         }),
       ),
   })
@@ -405,8 +435,12 @@ export function DatabasePage() {
           <select
             id="db-sort"
             className="ss-select h-8 min-w-[9.5rem] text-xs"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as LogsSortBy)}
+            value={`${sortBy}:${sortOrder}`}
+            onChange={(e) => {
+              const [col, dir] = e.target.value.split(':') as [LogsSortBy, LogsSortOrder]
+              setSortBy(col)
+              setSortOrder(dir)
+            }}
           >
             {SORT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -497,8 +531,12 @@ export function DatabasePage() {
                         aria-label="Select all entries on this page"
                       />
                     </th>
-                    <th>
-                      Time
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('timestamp')}
+                      aria-sort={sortBy === 'timestamp' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Time {renderSortIndicator('timestamp')}
                       <ColResizeHandle
                         col="time"
                         label="Time"
@@ -507,8 +545,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('time')}
                       />
                     </th>
-                    <th>
-                      Talkgroup
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('talkgroup')}
+                      aria-sort={sortBy === 'talkgroup' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Talkgroup {renderSortIndicator('talkgroup')}
                       <ColResizeHandle
                         col="talkgroup"
                         label="Talkgroup"
@@ -517,8 +559,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('talkgroup')}
                       />
                     </th>
-                    <th>
-                      Filename
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('filename')}
+                      aria-sort={sortBy === 'filename' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Filename {renderSortIndicator('filename')}
                       <ColResizeHandle
                         col="filename"
                         label="Filename"
@@ -527,8 +573,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('filename')}
                       />
                     </th>
-                    <th>
-                      Transcript
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('transcript')}
+                      aria-sort={sortBy === 'transcript' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Transcript {renderSortIndicator('transcript')}
                       <ColResizeHandle
                         col="transcript"
                         label="Transcript"
@@ -537,8 +587,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('transcript')}
                       />
                     </th>
-                    <th>
-                      Dur
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('duration')}
+                      aria-sort={sortBy === 'duration' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Dur {renderSortIndicator('duration')}
                       <ColResizeHandle
                         col="dur"
                         label="Dur"
@@ -547,8 +601,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('dur')}
                       />
                     </th>
-                    <th>
-                      Size
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('file_size')}
+                      aria-sort={sortBy === 'file_size' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Size {renderSortIndicator('file_size')}
                       <ColResizeHandle
                         col="size"
                         label="Size"
@@ -557,8 +615,12 @@ export function DatabasePage() {
                         onDoubleClick={() => resetColumn('size')}
                       />
                     </th>
-                    <th>
-                      Conf.
+                    <th
+                      className="cursor-pointer select-none"
+                      onClick={() => toggleSort('confidence')}
+                      aria-sort={sortBy === 'confidence' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      Conf. {renderSortIndicator('confidence')}
                       <ColResizeHandle
                         col="conf"
                         label="Conf."

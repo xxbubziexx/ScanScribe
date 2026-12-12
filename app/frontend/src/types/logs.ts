@@ -38,4 +38,16 @@ export interface LogsListResponse {
   total_pages: number
 }
 
-export type LogsSortBy = 'timestamp_desc' | 'timestamp_asc' | 'filename' | 'talkgroup'
+export type LogsSortOrder = 'asc' | 'desc'
+
+export type LogsSortBy =
+  | 'timestamp'
+  | 'talkgroup'
+  | 'filename'
+  | 'transcript'
+  | 'reviewed_transcript'
+  | 'duration'
+  | 'file_size'
+  | 'confidence'
+  | 'timestamp_desc'
+  | 'timestamp_asc'

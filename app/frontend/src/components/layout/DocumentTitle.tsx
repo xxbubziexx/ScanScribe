@@ -19,7 +19,6 @@ function titleForPath(pathname: string): string {
     '/events/monitors': 'Monitor config',
     '/events/debug': 'Pipeline debug',
     '/events/span-store': 'Entity Classification',
-    '/users': 'Users',
     '/settings': 'Settings',
     '/login': 'Sign in',
     '/register': 'Register',

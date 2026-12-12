@@ -491,7 +491,11 @@ export function EventsTable() {
             <thead>
               <tr>
                 <th className="w-8" />
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('event_id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('event_id')}
+                  aria-sort={sortBy === 'event_id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Event ID {renderSortIndicator('event_id')}
                   <ColResizeHandle
                     col="event_id"
@@ -501,7 +505,11 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('event_id')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('status')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('status')}
+                  aria-sort={sortBy === 'status' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Status {renderSortIndicator('status')}
                   <ColResizeHandle
                     col="status"
@@ -511,8 +519,12 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('status')}
                   />
                 </th>
-                <th>
-                  Monitor
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('monitor')}
+                  aria-sort={sortBy === 'monitor' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Monitor {renderSortIndicator('monitor')}
                   <ColResizeHandle
                     col="monitor"
                     label="Monitor"
@@ -521,7 +533,11 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('monitor')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('event_type')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('event_type')}
+                  aria-sort={sortBy === 'event_type' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Type {renderSortIndicator('event_type')}
                   <ColResizeHandle
                     col="type"
@@ -531,7 +547,11 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('type')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('location')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('location')}
+                  aria-sort={sortBy === 'location' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Location {renderSortIndicator('location')}
                   <ColResizeHandle
                     col="location"
@@ -541,8 +561,12 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('location')}
                   />
                 </th>
-                <th>
-                  Units
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('units')}
+                  aria-sort={sortBy === 'units' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Units {renderSortIndicator('units')}
                   <ColResizeHandle
                     col="units"
                     label="Units"
@@ -551,8 +575,12 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('units')}
                   />
                 </th>
-                <th>
-                  Spans
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('spans_attached')}
+                  aria-sort={sortBy === 'spans_attached' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Spans {renderSortIndicator('spans_attached')}
                   <ColResizeHandle
                     col="spans"
                     label="Spans"
@@ -561,7 +589,11 @@ export function EventsTable() {
                     onDoubleClick={() => resetColumn('spans')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('created_at')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('created_at')}
+                  aria-sort={sortBy === 'created_at' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Created {renderSortIndicator('created_at')}
                   <ColResizeHandle
                     col="created"

@@ -570,7 +570,11 @@ export function EntitiesTable({
                   />
                 </th>
                 <th className="w-8" />
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('id')}
+                  aria-sort={sortBy === 'id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   ID {renderSortIndicator('id')}
                   <ColResizeHandle
                     col="id"
@@ -580,8 +584,12 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('id')}
                   />
                 </th>
-                <th>
-                  Monitor
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('monitor')}
+                  aria-sort={sortBy === 'monitor' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Monitor {renderSortIndicator('monitor')}
                   <ColResizeHandle
                     col="monitor"
                     label="Monitor"
@@ -590,8 +598,12 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('monitor')}
                   />
                 </th>
-                <th>
-                  Call Class
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('seq_score')}
+                  aria-sort={sortBy === 'seq_score' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  Call Class {renderSortIndicator('seq_score')}
                   <ColResizeHandle
                     col="seq_class"
                     label="Call Class"
@@ -600,7 +612,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('seq_class')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('label')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('label')}
+                  aria-sort={sortBy === 'label' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Label {renderSortIndicator('label')}
                   <ColResizeHandle
                     col="label"
@@ -610,7 +626,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('label')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('raw')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('raw')}
+                  aria-sort={sortBy === 'raw' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Entity Span {renderSortIndicator('raw')}
                   <ColResizeHandle
                     col="raw"
@@ -620,7 +640,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('raw')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('confidence')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('confidence')}
+                  aria-sort={sortBy === 'confidence' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Conf. {renderSortIndicator('confidence')}
                   <ColResizeHandle
                     col="conf"
@@ -630,7 +654,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('conf')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('talkgroup')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('talkgroup')}
+                  aria-sort={sortBy === 'talkgroup' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Talkgroup {renderSortIndicator('talkgroup')}
                   <ColResizeHandle
                     col="talkgroup"
@@ -640,7 +668,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('talkgroup')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('span_store_id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('span_store_id')}
+                  aria-sort={sortBy === 'span_store_id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Span ID {renderSortIndicator('span_store_id')}
                   <ColResizeHandle
                     col="span_id"
@@ -650,7 +682,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('span_id')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('log_entry_id')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('log_entry_id')}
+                  aria-sort={sortBy === 'log_entry_id' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Log ID {renderSortIndicator('log_entry_id')}
                   <ColResizeHandle
                     col="log_id"
@@ -660,7 +696,11 @@ export function EntitiesTable({
                     onDoubleClick={() => resetColumn('log_id')}
                   />
                 </th>
-                <th className="cursor-pointer select-none" onClick={() => toggleSort('ts')}>
+                <th
+                  className="cursor-pointer select-none"
+                  onClick={() => toggleSort('ts')}
+                  aria-sort={sortBy === 'ts' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   Observed {renderSortIndicator('ts')}
                   <ColResizeHandle
                     col="observed"

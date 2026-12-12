@@ -20,7 +20,6 @@ import { EventsLayout } from '@/pages/Events/EventsLayout'
 import { EventsIncidentsPage } from '@/pages/Events/IncidentsPage'
 import { EventsMonitorsPage } from '@/pages/Events/EventsMonitorsPage'
 import { EventsDebugPage } from '@/pages/Events/EventsDebugPage'
-import { UsersPage } from '@/pages/Users/UsersPage'
 import { RequireAdmin } from '@/components/auth/RequireAdmin'
 import { DocumentTitle } from '@/components/layout/DocumentTitle'
 
@@ -85,7 +84,7 @@ export default function App() {
               <Route path="dataset" element={<DatasetPage />} />
             </Route>
             <Route path="/logs" element={<Navigate to="/data/logs" replace />} />
-            <Route path="/users" element={<UsersPage />} />
+            <Route path="/users" element={<Navigate to="/settings?tab=users" replace />} />
             <Route
               path="/settings"
               element={

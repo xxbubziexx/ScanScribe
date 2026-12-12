@@ -12,7 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ...database import get_events_db
-from ...models.event import EntityObservation, Event, EventTranscriptLink, SpanStore
+from ...models.event import EntityObservation, Event, EventTranscriptLink, Monitor, SpanStore
 from ...models.log_entry import LogEntry
 from ...models.user import User
 from ...schemas.event import (
@@ -58,7 +58,7 @@ async def list_span_store(
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD) inclusive"),
     sort_by: Optional[str] = Query(
         "id",
-        pattern="^(id|created_at|talkgroup|log_entry_id|status|evt_type|seq_label|seq_score)$",
+        pattern="^(id|created_at|talkgroup|log_entry_id|status|evt_type|seq_label|seq_score|monitor|transcript|ner_count|linked_events)$",
     ),
     sort_order: Optional[str] = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
@@ -91,11 +91,34 @@ async def list_span_store(
         qry = qry.filter(SpanStore.transcript.ilike(f"%{q.strip()}%"))
     total = qry.count()
 
-    col = getattr(SpanStore, sort_by or "id", SpanStore.id)
-    if (sort_order or "desc").lower() == "asc":
-        qry = qry.order_by(col.asc())
+    is_asc = (sort_order or "desc").lower() == "asc"
+    sort_key = sort_by or "id"
+    if sort_key == "monitor":
+        qry = qry.outerjoin(Monitor, SpanStore.monitor_id == Monitor.id)
+        col = func.coalesce(Monitor.name, "")
+    elif sort_key == "ner_count":
+        col = (
+            db.query(func.count(EntityObservation.id))
+            .filter(EntityObservation.span_store_id == SpanStore.id)
+            .correlate(SpanStore)
+            .scalar_subquery()
+        )
+    elif sort_key == "linked_events":
+        col = (
+            db.query(func.count(func.distinct(EventTranscriptLink.event_id)))
+            .filter(EventTranscriptLink.log_entry_id == SpanStore.log_entry_id)
+            .correlate(SpanStore)
+            .scalar_subquery()
+        )
     else:
-        qry = qry.order_by(col.desc())
+        col = getattr(SpanStore, sort_key, SpanStore.id)
+
+    if sort_key == "id":
+        qry = qry.order_by(SpanStore.id.asc() if is_asc else SpanStore.id.desc())
+    elif is_asc:
+        qry = qry.order_by(col.asc().nullslast(), SpanStore.id.asc())
+    else:
+        qry = qry.order_by(col.desc().nullslast(), SpanStore.id.desc())
 
     rows = qry.offset(offset).limit(limit).all()
     log_ids = sorted({r.log_entry_id for r in rows if r.log_entry_id is not None})
@@ -193,7 +216,7 @@ async def list_entities(
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD) inclusive"),
     sort_by: Optional[str] = Query(
         "id",
-        pattern="^(id|ts|label|canonical|raw|talkgroup|log_entry_id|span_store_id|confidence)$",
+        pattern="^(id|ts|label|canonical|raw|talkgroup|log_entry_id|span_store_id|confidence|monitor|seq_label|seq_score)$",
     ),
     sort_order: Optional[str] = Query("desc", pattern="^(asc|desc)$"),
     limit: int = Query(50, ge=1, le=200),
@@ -220,11 +243,25 @@ async def list_entities(
     )
     total = qry.count()
 
-    col = getattr(EntityObservation, sort_by or "id", EntityObservation.id)
-    if (sort_order or "desc").lower() == "asc":
-        qry = qry.order_by(col.asc())
+    is_asc = (sort_order or "desc").lower() == "asc"
+    sort_key = sort_by or "id"
+    if sort_key == "monitor":
+        qry = qry.outerjoin(Monitor, EntityObservation.monitor_id == Monitor.id)
+        col = func.coalesce(Monitor.name, "")
+    elif sort_key in ("seq_label", "seq_score"):
+        span_already_joined_by_filter = bool((seq_label and seq_label.strip()) or hide_noise)
+        if not span_already_joined_by_filter:
+            qry = qry.outerjoin(SpanStore, EntityObservation.span_store_id == SpanStore.id)
+        col = getattr(SpanStore, sort_key)
     else:
-        qry = qry.order_by(col.desc())
+        col = getattr(EntityObservation, sort_key, EntityObservation.id)
+
+    if sort_key == "id":
+        qry = qry.order_by(EntityObservation.id.asc() if is_asc else EntityObservation.id.desc())
+    elif is_asc:
+        qry = qry.order_by(col.asc().nullslast(), EntityObservation.id.asc())
+    else:
+        qry = qry.order_by(col.desc().nullslast(), EntityObservation.id.desc())
 
     rows = qry.offset(offset).limit(limit).all()
     span_ids = sorted({r.span_store_id for r in rows if r.span_store_id is not None})

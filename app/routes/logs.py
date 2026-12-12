@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from ..config import get_settings
 from ..database import get_logs_db
@@ -98,6 +98,39 @@ def _apply_radio_and_system_filters(
     return query
 
 
+def _apply_log_sort(query, sort_by: str, sort_order: Optional[str]):
+    """Apply deterministic sorting to LogEntry queries while preserving timestamp index usage."""
+    norm_by = (sort_by or "timestamp_desc").strip()
+    norm_order = sort_order.lower() if sort_order else None
+
+    if norm_by == "timestamp_desc" or (norm_by == "timestamp" and norm_order != "asc"):
+        return query.order_by(LogEntry.timestamp.desc())
+    if norm_by == "timestamp_asc" or (norm_by == "timestamp" and norm_order == "asc"):
+        return query.order_by(LogEntry.timestamp.asc())
+
+    sort_map = {
+        "talkgroup": (LogEntry.talkgroup, "asc"),
+        "filename": (LogEntry.filename, "asc"),
+        "transcript": (LogEntry.transcript, "asc"),
+        "reviewed_transcript": (
+            func.coalesce(func.nullif(LogEntry.corrected_transcript, ""), LogEntry.transcript),
+            "asc",
+        ),
+        "duration": (LogEntry.duration, "desc"),
+        "file_size": (LogEntry.file_size, "desc"),
+        "confidence": (LogEntry.confidence, "desc"),
+    }
+    entry = sort_map.get(norm_by)
+    if entry is None:
+        return query.order_by(LogEntry.timestamp.desc())
+
+    col, default_dir = entry
+    direction = norm_order or default_dir
+    if direction == "asc":
+        return query.order_by(col.asc().nullslast(), LogEntry.id.asc())
+    return query.order_by(col.desc().nullslast(), LogEntry.id.desc())
+
+
 @router.get("")
 async def get_logs(
     page: int = Query(1, ge=1),
@@ -110,6 +143,7 @@ async def get_logs(
     date_to: Optional[date] = None,
     is_reviewed: Optional[bool] = None,
     sort_by: str = Query("timestamp_desc"),
+    sort_order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_logs_db)
 ):
@@ -139,14 +173,7 @@ async def get_logs(
 
     
     # Apply sorting
-    if sort_by == "timestamp_desc":
-        query = query.order_by(LogEntry.timestamp.desc())
-    elif sort_by == "timestamp_asc":
-        query = query.order_by(LogEntry.timestamp.asc())
-    elif sort_by == "filename":
-        query = query.order_by(LogEntry.filename.asc())
-    elif sort_by == "talkgroup":
-        query = query.order_by(LogEntry.talkgroup.asc())
+    query = _apply_log_sort(query, sort_by, sort_order)
     
     # Get total count
     total = query.count()

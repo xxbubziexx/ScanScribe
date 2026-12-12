@@ -22,7 +22,6 @@ const NAV_ITEMS: readonly NavItemDef[] = [
   { to: '/events', label: 'Incident Tracker', icon: '🚨' },
 
   { to: '/data', label: 'Database', icon: '💾', adminOnly: true },
-  { to: '/users', label: 'Users', icon: '👥', adminOnly: true },
   { to: '/settings', label: 'Settings', icon: '⚙️', adminOnly: true },
 ] as const
 
