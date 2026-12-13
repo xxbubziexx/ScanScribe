@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { downloadEventsExportHeaders, eventsApi } from '@/lib/events'
 import { logsApi } from '@/lib/logs'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
+import { Icon } from '@/components/ui/Icon'
 import { errorMessage } from '@/types/api'
 import { useToast } from '@/context/ToastContext'
 import { useAdminCapability } from '@/hooks/useAdminCapability'
@@ -273,14 +274,14 @@ export function EventsIncidentsPage() {
             </span>
           ) : rateLimitQuery.data?.is_rate_limited ? (
             <span
-              className="ss-events-pill-rate-limit cursor-pointer"
+              className="ss-events-pill-rate-limit inline-flex items-center gap-1 cursor-pointer"
               title={
                 rateLimitQuery.data.reason ||
                 'OpenRouter rate limit timeout active — click to check now'
               }
               onClick={() => void rateLimitQuery.refetch()}
             >
-              ⏳ Rate Limited (T-
+              <Icon name="clock" size={12} /> Rate Limited (T-
               {formatCountdown(Math.ceil(rateLimitQuery.data.seconds_remaining ?? 0))})
             </span>
           ) : (

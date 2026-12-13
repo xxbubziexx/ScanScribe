@@ -12,8 +12,14 @@
 
   --font-family-sans: ui-sans-serif, system-ui, sans-serif;
   --font-family-mono: ui-monospace, "Cascadia Code", monospace;
+  --font-transcript: 'Lexend', 'Segoe UI Variable Display', 'SF Pro Rounded', ui-sans-serif, system-ui, sans-serif;
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
+  /* Squared-off radius scale: every rounded-* utility resolves to a tight, uniform corner. */
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 6px;
+  --radius-3xl: 6px;
 }

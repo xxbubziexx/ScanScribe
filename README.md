@@ -1,11 +1,13 @@
-# ScanScribe
-
 <p align="center">
-  <img src="screenshots/command_center_map.png" alt="ScanScribe Tactical Command Center" width="100%">
+  <img src="screenshots/scanscribe_logo.svg" alt="ScanScribe" width="360">
 </p>
 
 <p align="center">
-  <strong>AI-Powered Public Safety Radio Transcription, Incident Intelligence & Tactical Live Mapping</strong>
+  <img src="screenshots/command_center_map.png" alt="ScanScribe Command Center" width="100%">
+</p>
+
+<p align="center">
+  <strong>Radio Transcription, Incident Intelligence &amp; Live Incident Mapping for SDR &amp; Scanner Operators</strong>
 </p>
 
 <p align="center">
@@ -23,91 +25,108 @@
 
 ## Overview
 
-**ScanScribe** is an enterprise-grade, end-to-end intelligence station purpose-built for public safety radio monitoring. It captures raw transmissions from SDR receivers (SDRTrunk) or hardware scanners (ProScan), runs high-throughput local speech-to-text with specialized public safety Whisper models, extracts incident entities (units, addresses, event types) using token-level NER, routes transmissions into real-time incident threads via single-pass LLMs, maps active calls live on a tactical Command Center, and powers conversational intelligence across historical radio traffic via the Scanner Intelligence Console.
+**ScanScribe** is an end-to-end radio transcription and incident intelligence pipeline built for serious scanner hobbyists, SDR systems operators, and the RadioReference / r/policescanner communities. It ingests raw transmissions from SDR recorders (SDRTrunk, Trunk Recorder) or hardware scanners (ProScan), runs local speech-to-text with specialized public safety Whisper models, extracts entities and call classifications via ModernBERT NER, optionally routes transmissions into live incident threads via OpenRouter or Ollama, maps incidents on a Leaflet Command Center, and supports natural-language search across historical radio traffic via the Intel console.
 
 Official Website & Documentation: **[https://scanscribe.io](https://scanscribe.io)**
 
-Whether running as a dedicated field station on Windows or a 24/7 ingestion server on Linux, ScanScribe provides immediate situational awareness for dispatchers, researchers, and scanner hobbyists.
+---
+
+## What's New in v2.2.0
+
+### Major Pipeline & Intelligence Upgrades
+- **Multi-Task ModernBERT NER & 7-Class Call Classification:** Jointly extracts `UNIT`, `LOC`, `ADDRESS`, `EVT_TYPE`, `STATUS`, and `TIME` entities while classifying transmissions across 7 radio-traffic classes (`INITIAL_DISPATCH`, `DISPATCH_TO_UNIT`, `UNIT_TO_DISPATCH`, `UNIT_TO_UNIT`, `UNIT_ACKNOWLEDGE`, `DISPATCH_ACKNOWLEDGE`, `NOISE_OR_GARBLED`) with per-span confidence scoring and noise-gated NER suppression.
+- **Hardened NER-Only Mode (`events_pipeline.ner_only: true`):** Run full ModernBERT entity extraction, span storage, and Insights analytics locally without requiring an external LLM router or API key.
+- **File Metadata & Unit ID Engine:** Configurable parsing profiles for SDRTrunk, ProScan, and Trunk Recorder filenames/tags with field policies, an interactive Live Sample Tester in `Settings -> File Metadata & Unit IDs`, and full `radio_id` / `radio_alias` / `system_name` propagation across Search, Database Workbench, Insights, Intel agent tools, and CSV/ZIP exports.
+- **Overhauled OpenRouter Router & Rate-Limit Controls:** Improved prompts, bounded reasoning token usage, automatic rate-limit cooldown resets on model/config changes, and mobile-safe rate-limit status banners.
+
+### Setup, Storage, & Session Reliability
+- **First-Run Web Onboarding Wizard (`/app/onboarding`):** Claims the first administrator account with zero seeded default credentials, walks through radio source, metadata, and model selection, and defers ML model loading until onboarding completes.
+- **Pre-Update Backup & Failsafe Restore:** Automated SQLite + `config.yml` backup snapshots prior to updates with rollback support.
+- **Sharded Audio Storage, Simple/Advanced Storage UI & Zero-Leftover Purge Engine:** Stores new recordings under `audio_storage/YYYY/MM/DD/`. `Settings -> Storage & Retention` provides a plain-English Simple view by default plus an **Advanced mode** toggle revealing SQLite/WAL/freelist telemetry, segmented allocation bar, `Optimize Database` / `Checkpoint WAL` / `VACUUM` (`POST /api/maintenance/optimize-db`), inline `config.yml` retention policy editing (`PUT /api/maintenance/retention-config`), dry-run cascade previews, and `InfoTooltip` helpers. Retention and delete endpoints unlink audio before removing DB rows, hard-delete dependent `span_store`, `entity_observations`, `event_transcript_links`, closed `events`, `hour_summaries`, and `pipeline_debug_log` rows without nulling foreign keys, prune empty directories, and enforce admin-only access + concurrency locking (`409` on overlap).
+- **Persistent Login Sessions:** Removed forced JWT session timeouts (`ACCESS_TOKEN_EXPIRE_MINUTES=0` default) so logins stay active until explicit logout, and preserved tokens across transient restarts.
+- **Severity-Based Notification Center & Bell:** Top-right `NotificationBell` escalates badge severity (`critical` red -> `warning` amber -> `info` indigo) with severity filters, `Dismiss all`, internal SPA action links, pinned critical alert banners (`CriticalAlertBanner`), and a `Settings -> Notifications` rules matrix covering GitHub releases, disk space, watcher faults, transcription failure streaks, model load failures, OpenRouter cooldowns, queue backlogs, feed silence, SQLite bloat, and retention summaries.
+
+### Frontend & Mobile Polish
+- **Database Workbench & Entity Classification:** Full-bleed schema workbench with drag-resizable persisted columns, ascending/descending sorting on every table, multi-select talkgroup filtering, bulk audio ZIP download, NER CSV export, inline NER span highlighting (with legacy text-anchored matching and a **Highlight NER labels** toggle), and merged `Settings -> Users & Access`, `Storage & Retention`, and `Notifications` tabs.
+- **Brand Identity & Mobile Ergonomics:** Handheld radio `ScanScribeLogo` marks across TopNav, Auth, Onboarding, and `README.md`, tightened `1-6px` squared corner scale, unified SVG line icons replacing emoji, `Lexend` transcript typography (`font-transcript`), handheld radio loader animation, mobile-first `/app/search` with collapsible Filters, portaled `< 768px` bottom-sheet date/time pickers, redesigned `/app/events/debug` outcome feed, monitor deletion impact warning modal, and mobile overflow fixes on `/app/insights`.
 
 ---
 
 ## Visual Showcase
 
-### 🗺️ Tactical Command Center & Live Map
-*Interactive geospatial dispatch map with real-time incident pins, live emergency call feeds, and inline waveform audio playback.*
+### Command Center & Live Map
+*Interactive geospatial incident map with live incident pins, call feeds, and inline waveform audio playback.*
 <p align="center">
-  <img src="screenshots/command_center_map.png" alt="Tactical Command Center" width="95%">
+  <img src="screenshots/command_center_map.png" alt="ScanScribe Command Center" width="95%">
 </p>
 
-### 🎙️ Real-Time Audio Feed & Live System Telemetry
-*Streaming radio audio processing feed with live confidence ratings, silence gate trimming, hardware resource meters, and streaming system logs.*
+### Audio Feed & Live System Telemetry
+*Streaming audio ingestion feed with confidence scores, silence gate trimming, hardware telemetry, and live logs.*
 <p align="center">
   <img src="screenshots/main_feed.png" alt="Live Audio Feed and System Telemetry" width="95%">
 </p>
 
-### 🧠 Incident Intelligence Hub & Event Threads
-*Automated incident thread aggregation powered by public safety NER and single-pass LLM routing, showing unit callsigns, incident classification, and structured spans.*
+### Incident Tracker & Event Threads
+*Automated incident thread aggregation powered by ModernBERT NER and optional LLM routing, showing unit callsigns, classifications, and linked spans.*
 <p align="center">
-  <img src="screenshots/events_dashboard.png" alt="Incident Intelligence Dashboard" width="95%">
+  <img src="screenshots/events_dashboard.png" alt="Incident Tracker Dashboard" width="95%">
 </p>
 
-### 📈 Activity Analytics & Traffic Telemetry
-*Hourly dispatch volume curves, busiest talkgroup analysis, peak hour identification, and multi-parameter transcription search.*
+### Insights & Traffic Telemetry
+*Hourly dispatch volume curves, talkgroup tracking, ASR confidence spectrum, RTF throughput, ModernBERT entity analytics, and 7x24 diurnal heatmaps.*
 <p align="center">
   <img src="screenshots/insights_graph.png" alt="Analytics and Incident Insights" width="95%">
 </p>
 
-### 💬 Scanner Intelligence Console
-*Natural language conversational queries across indexed radio traffic, unit callouts, and incidents with autonomous time scoping, agentic tool execution, and direct audio citations.*
+### Intel Console
+*Natural language queries across indexed radio traffic, unit callouts, and incidents with time scoping, tool inspection, and synchronized Audio Deck playback.*
 <p align="center">
   <img src="screenshots/LLM_chat.png" alt="Scanner Intelligence Console" width="95%">
 </p>
 
-### 🗄️ Database Explorer Suite
-*Unified data viewer for pipeline incidents, transcript spans, token-level NER observations, and audio logs with CSV export.*
+### Database Workbench
+*Full-bleed explorer for Transmissions, Entity Classification (`span_store` & `entity_observations`), Incidents, and Fine-Tuning Datasets with CSV/ZIP export.*
 <p align="center">
-  <img src="screenshots/database_manager.png" alt="Database Explorer Suite" width="95%">
+  <img src="screenshots/database_manager.png" alt="Database Workbench" width="95%">
 </p>
 
 ---
 
 ## Core Capabilities
 
-### 🎙️ Specialized Public Safety Transcription
-- **Pre-Tuned Foundation Models**: Ships pre-configured with **`xxbubziexx/scanscribe-public-safety-radio-v1.0.0`** (with **`openai/whisper-small`** available as the standard Whisper option).
-- **Voice Activity Detection (VAD) & Silence Gate**: Built-in Silero VAD cuts radio dead-air and noise floor squelch before transcription, dramatically reducing compute time.
-- **Hardware Acceleration**: Automatic runtime optimization for both **CPU** (multi-threaded AVX2/AVX-512) and **NVIDIA GPU** (CUDA FP16).
-- **Exact Vocabulary Alignment**: Automatically safeguards against tokenizer token-shift, guaranteeing clean, distortion-free English transcripts.
+### Specialized Public Safety Transcription
+- **Pre-Tuned Foundation Models:** Ships configured for **`xxbubziexx/scanscribe-public-safety-radio-v1.0.0`** (with **`openai/whisper-small`** available as the standard Whisper option).
+- **Voice Activity Detection (VAD) & Silence Gate:** Silero VAD removes radio dead-air and noise-floor squelch before transcription, saving compute time.
+- **Hardware Acceleration & VRAM Safety:** Supports multi-threaded **CPU** and **NVIDIA GPU** (CUDA FP16) with unconditional VRAM reclamation on failure paths and deterministic decoding.
+- **Exact Vocabulary Alignment:** Validates tokenizer vocabulary alignment to avoid token-shift corruption.
 
-### 🗺️ Tactical Command Center & Live Map
-- **Interactive Mapping**: Powered by Leaflet with OpenStreetMap Nominatim geocoding (100% free, zero external API keys required).
-- **Draggable Pins & Instant Reverse-Geocoding**: Drag any marker to adjust an incident location; coordinates and nearest street addresses re-calculate immediately.
-- **Type-Ahead Address Search**: Instant autocomplete search bar on incident cards to quickly locate landmarks or intersections.
-- **Corridor & Highway Midpoint Resolution**: Intelligently parses directional dispatches (e.g. *"Southbound US Highway 67"*) to highway corridor coordinates within jurisdictional boundaries.
-- **Custom Landmark Engine**: Extensible config dictionary mapping local slang (e.g. *"Walmart North"*, *"Mile Marker 112"*) to physical addresses.
-- **Inline Audio Waveform Player**: Playback the original transmission snippet directly on any map marker or incident card.
+### Command Center & Live Mapping
+- **Interactive Mapping:** Powered by Leaflet with OpenStreetMap Nominatim geocoding (zero external API keys required).
+- **Draggable Pins & Reverse-Geocoding:** Reposition any incident marker directly on the map to recalculate coordinates and street addresses.
+- **Type-Ahead Address Search & Highway Corridors:** Locate landmarks, intersections, and directional highway dispatches (e.g., *"Southbound US Highway 67"*) within jurisdictional boundaries.
+- **Custom Landmark Aliases:** Map local dispatch slang (e.g., *"Walmart North"*, *"Mile Marker 112"*) to real street addresses in `config.yml`.
+- **Inline Audio Playback:** Play the original radio transmission directly on map markers and feed cards.
 
-### 🧠 Incident NER & Single-Pass LLM Routing
-- **Public-Safety Named Entity Recognition (NER)**: Powered by [`xxbubziexx/incident_ner_v1`](https://huggingface.co/xxbubziexx/incident_ner_v1) to extract units, locations, event types, and cross-streets.
-- **Single-Pass LLM Classifier**: Ultra-fast routing via OpenRouter (Gemini, Claude, Llama 3) or local Ollama instances.
-- **Automated Incident Lifecycle**: Intelligently triggers `CREATE`, `ATTACH`, `CLOSE`, or `BROADCAST` actions to maintain organized incident threads.
-- **Absolute Truth Known Units**: Enforces real department unit rosters to prevent hallucinated callsigns.
+### Incident NER & Optional LLM Routing
+- **Multi-Task ModernBERT & Token NER:** Extracts units, locations, street addresses, event types, statuses, and time mentions alongside 7-class sequence classification.
+- **Single-Pass LLM Router:** Optional routing via OpenRouter or local Ollama instances to execute `CREATE`, `ATTACH`, `CLOSE`, or `BROADCAST` lifecycle actions, or run in `ner_only: true` mode without an LLM.
+- **Known Units & Rule Guards:** Enforces configured unit rosters and talkgroup monitoring rules to prevent hallucinated callsigns.
 
-### 💬 Scanner Intelligence & Conversational AI
-- **Natural Language Traffic Queries**: Query indexed transmissions in plain English (e.g. *"What did unit 112 do today?"*, *"List all pursuit calls from today"*).
-- **Autonomous Time Scope Engine**: Enforces natural-language temporal bounds (e.g. past 2 hours, yesterday, this morning) for fast, targeted context retrieval.
-- **Synchronized Audio Citations & Audio Deck**: All responses link directly to transmission badges (`[TX #...]`) with one-click synchronized playback in the slide-out Audio Deck.
-- **Agentic Tool Calling & Inspection**: Inspect reasoning chains and database queries directly via interactive thinking and tool execution accordions.
+### Intel Console & Audio Deck
+- **Natural Language Traffic Queries:** Query indexed transmissions in plain English (e.g., *"What did unit 112 do today?"*, *"List all pursuit calls from today"*).
+- **Autonomous Time Scope Engine:** Constrains queries to explicit local time windows for fast retrieval.
+- **Synchronized Audio Citations:** Responses link directly to transmission badges (`[TX #...]`) and scoped playlists in the slide-out Audio Deck.
+- **Tool & Reasoning Inspection:** Expandable accordions inspect reasoning traces and database tool calls.
 
-### 📊 Dataset Studio & Fine-Tuning Pipeline
-- **In-Browser Review Station**: Inspect transcriptions side-by-side with original radio audio, edit corrections, and mark verification status.
-- **1-Click Fine-Tuning Export**: Exports reviewed audio snippets with Hugging Face-ready `metadata.csv` formatting for training your own custom Whisper models.
+### Dataset Studio & Fine-Tuning Export
+- **In-Browser Review Station:** Listen to original audio alongside ASR transcripts, edit corrections, and mark verified entries.
+- **Hugging Face Dataset Export:** Exports reviewed audio clips and `metadata.csv` (including configured radio metadata columns) ready for Whisper fine-tuning.
 
-### ⚡ Unified High-Performance Architecture
-- **Single Consolidated SQLite Database**: All accounts, settings, transcripts, and incidents live in a unified `data/scanscribe.db` using WAL mode and managed via Alembic migrations.
-- **Modern React SPA**: Built with Vite, TypeScript, and Tailwind CSS in a dark tactical palette.
-- **Zero-Latency WebSockets**: Pushes transcripts and incident updates to connected browsers the second audio finishes processing.
-- **Enterprise Security**: JWT authentication with automatic Administrator elevation on first registration, plus SlowAPI rate-limiting protection.
+### Unified Architecture
+- **Single Consolidated SQLite Database:** Accounts, settings, transcripts, spans, observations, and incidents live in `data/scanscribe.db` in WAL mode, managed strictly via Alembic migrations.
+- **Modern React SPA:** Built with React 19, TypeScript, Vite, and Tailwind CSS v4.
+- **Real-Time WebSockets:** Pushes new transcriptions and incident updates to connected clients as soon as processing completes.
+- **Role-Based Access & Persistent Sessions:** JWT authentication with automatic admin claim on first registration, SlowAPI rate limiting, and non-expiring sessions until explicit logout.
 
 ---
 
@@ -149,21 +168,21 @@ cd ScanScribe
 
 *(For manual Docker homelab, Unraid, or TrueNAS configuration, see [`docker/README.md`](docker/README.md).)*
 
-### What the Installer Automates:
-- [x] Bootstraps isolated Python 3.11 runtime using Astral `uv` (will never touch or conflict with your system Python).
+### What the Installer Automates
+- [x] Bootstraps isolated Python 3.11 runtime using Astral `uv` (never touches system Python).
 - [x] Detects hardware capabilities and configures multi-threaded CPU or NVIDIA CUDA acceleration.
-- [x] Downloads and verifies the public safety Whisper STT and Incident NER models.
-- [x] Generates cryptographically secure JWT secrets and initializes the SQLite database (`alembic upgrade head`).
-- [x] Installs the cross-platform `scanscribe` CLI command into your PATH.
-- [x] Registers an automated silent background task at Windows logon or Linux systemd user service.
+- [x] Prepares the web onboarding flow and downloads/verifies the Whisper ASR and Incident NER models.
+- [x] Generates a cryptographic `SECRET_KEY` and initializes `data/scanscribe.db` (`alembic upgrade head`).
+- [x] Publishes the cross-platform `scanscribe` CLI command onto `PATH`.
+- [x] Registers an automated background service (Windows Task Scheduler or Linux `systemd` user service).
 
-> **First-Time Web Setup:** No default administrator credentials are seeded. After starting ScanScribe, open the web UI (`http://localhost:8000`) and register the first account — it is granted administrator privileges automatically.
+> **First-Time Web Setup:** No default administrator credentials are seeded. Open the web UI (`http://localhost:8000`) and complete the onboarding wizard — the first account registered is granted administrator privileges automatically.
 
 ---
 
 ## Service Management & CLI Palette
 
-Once installed, manage ScanScribe from any command prompt or terminal:
+Once installed, manage ScanScribe from any terminal:
 
 ```bash
 scanscribe start     # Start ScanScribe background service
@@ -172,17 +191,21 @@ scanscribe restart   # Restart server with updated configuration
 scanscribe status    # Health check, active PID, port, and update notification
 scanscribe logs      # Live tail consolidated system logs
 scanscribe open      # Open Command Center in default browser (http://localhost:8000)
-scanscribe update    # Pull latest release and synchronize dependencies
+scanscribe update    # Create pre-update backup, pull latest release, and sync dependencies
 scanscribe uninstall # Clean uninstall (preserves database, recordings, and models)
 ```
 
-### Automated / Non-Interactive Deployment Flags
+### Additional CLI Commands
 ```bash
 # Automated non-interactive install
 python -m app.cli setup --cpu --yes --start
 
 # Database migration
 python -m app.cli migrate
+
+# Retention dry-run / apply from CLI
+python -m app.services.retention --days 30
+python -m app.services.retention --days 30 --apply --vacuum
 
 # Complete purge (removes recordings, database, models, and configs)
 scanscribe uninstall --purge
@@ -207,8 +230,8 @@ flowchart TD
     end
 
     subgraph Intelligence Pipeline
-        G --> H[Incident NER Engine]
-        H -->|Units, Locations, Events| I[Single-Pass LLM Router]
+        G --> H[Incident NER & Classification Engine]
+        H -->|Entities & 7-Class Label| I[Single-Pass LLM Router]
         I -->|OpenRouter / Ollama| J[Incident Thread Manager]
         J --> K[Nominatim Geocoder]
     end
@@ -218,7 +241,7 @@ flowchart TD
         J --> L
         K --> L
         L --> M[FastAPI Application]
-        M -->|WebSocket & REST| N[React SPA Command Center]
+        M -->|WebSocket & REST| N[React SPA]
     end
 ```
 
@@ -227,20 +250,20 @@ flowchart TD
 ## Audio Ingestion & Scanner Setup
 
 ### 1. Ingest Directory
-Point your SDR receiver or scanner software to save audio into the configured ingest folder (default: `C:\ScanScribe\ingest` on Windows, `~/scanscribe/ingest` on Linux). ScanScribe processes incoming audio files instantly.
+Point your SDR receiver or scanner software to save audio into the configured ingest folder (default: `C:\ScanScribe\ingest` on Windows, `~/scanscribe/ingest` on Linux).
 
 ### 2. Scanner Software Configurations
 
-#### SDRTrunk
-Supported natively out of the box. SDRTrunk writes standard radio metadata into audio header tags, which ScanScribe parses automatically.
+#### SDRTrunk & Trunk Recorder
+Supported natively out of the box. Standard radio metadata tags (`talkgroup`, `radio_id`, `radio_alias`, `system_name`) are parsed automatically and can be customized in **Settings -> File Metadata & Unit IDs**.
 
 #### ProScan
 To maximize metadata capture (talkgroups, channel names, and timestamps), configure ProScan logging:
-1. **Filename Format**: `%TT %D %C` *(enables precise timestamp extraction from filename)*
-2. **Title (TIT2) Tag**: `%TG %G %C` *(enables talkgroup, system, and channel extraction)*
+1. **Filename Format:** `%TT %D %C` *(enables precise timestamp extraction from filename)*
+2. **Title (TIT2) Tag:** `%TG %G %C` *(enables talkgroup, system, and channel extraction)*
 
 ### 3. Remote Scanning via ScanScribe Uploader Client
-If your radio scanner is connected to a dedicated receiver PC, use the companion [ScanScribe Uploader Client](https://github.com/xxbubziexx/Scanscribe-Uploader-Client). The client watches output directories on the scanner machine, verifies write stability, and securely posts files to your central ScanScribe server via HTTP.
+If your radio scanner runs on a dedicated receiver PC, use the companion [ScanScribe Uploader Client](https://github.com/xxbubziexx/Scanscribe-Uploader-Client) to verify file stability and stream recordings over HTTP to your central ScanScribe node.
 
 ---
 
@@ -252,7 +275,7 @@ If your radio scanner is connected to a dedicated receiver PC, use the companion
 |---|---|---|
 | `SECRET_KEY` | Cryptographic secret for signing JWT auth tokens | *(Auto-generated)* |
 | `TZ` | Server local timezone (e.g. `America/Chicago`, `UTC`) | `America/Chicago` |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | User login session lifetime in minutes | `1440` (24h) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Session timeout in minutes (`0` = sessions do not expire) | `0` |
 | `OPENROUTER_API_KEY` | API key for OpenRouter LLM routing | *(Optional)* |
 | `OPENROUTER_BASE_URL` | Endpoint root for OpenRouter | `https://openrouter.ai/api/v1` |
 | `OPENROUTER_MODEL` | Default model identifier for events routing | `google/gemini-2.5-flash` |
@@ -266,19 +289,20 @@ If your radio scanner is connected to a dedicated receiver PC, use the companion
 # Whisper Transcription
 model:
   name: "scanscribe-public-safety-radio-v1.0.0"  # scanscribe-public-safety-radio-v1.0.0 or whisper-small
-  device: "cpu"                           # cpu or cuda
-  workers: 4                             # Concurrency threads for transcription
+  device: "cpu"                                   # cpu or cuda
+  workers: 4                                      # Concurrency threads for transcription
 
 # Incident Intelligence Pipeline
 events_pipeline:
   enabled: true
+  ner_only: false                                 # true = run ModernBERT NER without LLM routing
   ner_model_path: "./models/incident_ner_v1"
-  auto_close_stale_seconds: 3600         # Close inactive threads after 1 hour
+  auto_close_stale_seconds: 3600                  # Close inactive threads after 1 hour
 
 # LLM Routing
 openrouter:
-  api_key: ""                            # Or specify in .env
-  model_name: "google/gemini-2.5-flash"  # e.g. google/gemini-2.5-flash or nvidia/nemotron-3.5-super-vl:free
+  api_key: ""                                     # Or specify in .env
+  model_name: "google/gemini-2.5-flash"           # e.g. google/gemini-2.5-flash or nvidia/nemotron-3.5-super-vl:free
 
 # Landmark Aliases (Local Slang Resolution)
 landmarks:
@@ -287,14 +311,14 @@ landmarks:
 
 # Storage Retention
 storage:
-  retention_days: 0                      # 0 = keep all recordings forever
+  retention_days: 0                               # 0 = keep all recordings forever
 ```
 
 ---
 
 ## Containerized Deployment (Docker)
 
-ScanScribe also supports isolated container deployment with Docker & Docker Compose (run from the repository root):
+ScanScribe supports isolated container deployment with Docker & Docker Compose (run from the repository root):
 
 ```bash
 # Copy compose profile (CPU or GPU) and starter config from repo root:
@@ -307,7 +331,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-For complete instructions on Docker environment setup, GPU drivers, and volume mappings, see the [Docker Guide](docker/README.md).
+For complete instructions on Docker environment setup, GPU drivers, and volume mappings, see [`docker/README.md`](docker/README.md).
 
 ---
 
@@ -336,7 +360,7 @@ uv pip install -r requirements.txt
 uv pip install --no-deps -e .
 uv pip install "pytest>=8.3.0" "pytest-asyncio>=0.24.0"
 
-# Run test suite
+# Run backend test suite
 pytest
 
 # Frontend development (React SPA)
@@ -344,6 +368,8 @@ cd app/frontend
 npm install
 npm run dev
 ```
+
+*(See [`app/frontend/README.md`](app/frontend/README.md) for frontend build and test commands.)*
 
 ---
 

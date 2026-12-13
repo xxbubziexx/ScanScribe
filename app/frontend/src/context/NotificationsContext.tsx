@@ -10,10 +10,12 @@ import {
 import { useAuth } from './AuthContext'
 import {
   checkForUpdates,
+  dismissAllNotifications,
   dismissNotification,
   fetchNotifications,
 } from '@/lib/notifications'
 import type {
+  NotificationSettingsConfig,
   NotificationsResponse,
   SystemNotification,
   UpdateCheckStatus,
@@ -24,12 +26,14 @@ interface NotificationsContextValue {
   allNotifications: SystemNotification[]
   unreadCount: number
   updateStatus: UpdateCheckStatus | null
+  settings: NotificationSettingsConfig | null
   isLoading: boolean
   isCheckingUpdates: boolean
   popoverOpen: boolean
   setPopoverOpen: (open: boolean | ((prev: boolean) => boolean)) => void
   refresh: () => Promise<void>
   dismiss: (notificationId: string) => Promise<void>
+  dismissAll: () => Promise<void>
   recheckUpdates: () => Promise<NotificationsResponse | null>
 }
 
@@ -41,6 +45,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   const [allNotifications, setAllNotifications] = useState<SystemNotification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [updateStatus, setUpdateStatus] = useState<UpdateCheckStatus | null>(null)
+  const [settings, setSettings] = useState<NotificationSettingsConfig | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -51,6 +56,9 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     setAllNotifications(res.all_notifications)
     setUnreadCount(res.unread_count)
     setUpdateStatus(res.update_status)
+    if (res.settings !== undefined) {
+      setSettings(res.settings ?? null)
+    }
   }, [])
 
   const refresh = useCallback(async () => {
@@ -74,6 +82,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       setAllNotifications([])
       setUnreadCount(0)
       setUpdateStatus(null)
+      setSettings(null)
       setPopoverOpen(false)
       return
     }
@@ -103,9 +112,14 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     }
 
     void loadInitial(true)
+    const pollTimer = window.setInterval(() => {
+      if (!cancelled) void loadInitial(false)
+    }, 60_000)
+
     return () => {
       cancelled = true
       clearRetry()
+      window.clearInterval(pollTimer)
     }
   }, [applyResponse, token])
 
@@ -128,6 +142,17 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     },
     [refresh],
   )
+
+  const dismissAll = useCallback(async () => {
+    setNotifications([])
+    setAllNotifications((prev) => prev.map((item) => ({ ...item, dismissed: true })))
+    setUnreadCount(0)
+    try {
+      await dismissAllNotifications()
+    } catch {
+      await refresh()
+    }
+  }, [refresh])
 
   const recheckUpdates = useCallback(async () => {
     if (!token) return null
@@ -152,12 +177,14 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       allNotifications,
       unreadCount,
       updateStatus,
+      settings,
       isLoading,
       isCheckingUpdates,
       popoverOpen,
       setPopoverOpen,
       refresh,
       dismiss,
+      dismissAll,
       recheckUpdates,
     }),
     [
@@ -165,11 +192,13 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       allNotifications,
       unreadCount,
       updateStatus,
+      settings,
       isLoading,
       isCheckingUpdates,
       popoverOpen,
       refresh,
       dismiss,
+      dismissAll,
       recheckUpdates,
     ],
   )

@@ -42,7 +42,7 @@ export function DiurnalHeatmap({ data, dateFrom, dateTo, isMultiDay, onSelectSin
     return (
       <div className="ss-glass-panel space-y-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <MatrixIcon className="h-4 w-4 text-gray-500" />
             <h2 className="text-sm font-semibold text-gray-300">Diurnal Activity Pattern</h2>
             <WidgetInfoTooltip
@@ -141,7 +141,7 @@ export function DiurnalHeatmap({ data, dateFrom, dateTo, isMultiDay, onSelectSin
       {/* Header & Metric Badges */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <MatrixIcon className="h-4 w-4 text-indigo-400" />
             <h2 className="text-sm font-semibold text-gray-200">Diurnal Activity Pattern</h2>
             <WidgetInfoTooltip
@@ -179,7 +179,7 @@ export function DiurnalHeatmap({ data, dateFrom, dateTo, isMultiDay, onSelectSin
       </div>
 
       {/* Heatmap Grid Container */}
-      <div className="relative overflow-x-auto">
+      <div className="relative max-w-full overflow-x-auto">
         <div className="min-w-[680px]">
           {/* Hour Labels Header */}
           <div className="mb-1 flex items-center text-[10px] text-gray-500">
@@ -263,7 +263,10 @@ export function DiurnalHeatmap({ data, dateFrom, dateTo, isMultiDay, onSelectSin
         <div
           className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-md border border-white/15 bg-gray-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md transition-transform"
           style={{
-            left: hovered.x,
+            left:
+              typeof window !== 'undefined' && window.innerWidth > 220
+                ? Math.min(Math.max(hovered.x, 110), window.innerWidth - 110)
+                : hovered.x,
             top: hovered.y - 8,
           }}
         >

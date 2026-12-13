@@ -6,7 +6,7 @@ import { logsApi } from '@/lib/logs'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { errorMessage } from '@/types/api'
 import { useToast } from '@/context/ToastContext'
-import type { SpanStoreRow } from '@/types/events'
+import type { SpanEntityHighlight, SpanStoreRow } from '@/types/events'
 import { ColResizeHandle, useResizableColumns } from '../hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '../components/WorkbenchRefreshControl'
 import { HighlightedTranscript } from '../components/HighlightedTranscript'
@@ -98,6 +98,7 @@ export function SpansTable({
   const [page, setPage] = useState<number>(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [jsonViewId, setJsonViewId] = useState<number | null>(null)
+  const [highlightNer, setHighlightNer] = useState<boolean>(true)
   const [exporterOpen, setExporterOpen] = useState<boolean>(false)
 
   const activeDatesQuery = useQuery({
@@ -598,6 +599,18 @@ export function SpansTable({
               {rows.map((row) => {
                 const isOpen = expandedId === row.id
                 const chips = nerChips(row)
+                const highlightObservations: SpanEntityHighlight[] =
+                  row.observations && row.observations.length > 0
+                    ? row.observations
+                    : chips.map((c, i) => ({
+                        id: -(i + 1),
+                        label: c.label,
+                        raw: c.value,
+                        canonical: c.value,
+                        confidence: null,
+                        start_char: null,
+                        end_char: null,
+                      }))
                 return (
                   <Fragment key={row.id}>
                     <tr
@@ -785,10 +798,27 @@ export function SpansTable({
                             </div>
 
                             <div>
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                                Full Transcript {(row.observations?.length ?? 0) > 0 ? '(Highlighted NER Spans)' : ''}
-                              </span>
-                              <HighlightedTranscript text={row.transcript} observations={row.observations} />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                                  Full Transcript {highlightNer && highlightObservations.length > 0 ? '(Highlighted NER Spans)' : ''}
+                                </span>
+                                {highlightObservations.length > 0 && (
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-[#273045] bg-[#0f131f] px-2 py-1 text-[11px] text-slate-300 hover:border-[#3a4766] select-none">
+                                    <input
+                                      type="checkbox"
+                                      className="h-3.5 w-3.5 accent-indigo-500 cursor-pointer"
+                                      checked={highlightNer}
+                                      onChange={(e) => setHighlightNer(e.target.checked)}
+                                    />
+                                    <span>Highlight NER labels</span>
+                                  </label>
+                                )}
+                              </div>
+                              <HighlightedTranscript
+                                text={row.transcript}
+                                observations={highlightObservations}
+                                highlightEnabled={highlightNer}
+                              />
                             </div>
 
                             {(row.observations && row.observations.length > 0) || chips.length > 0 ? (

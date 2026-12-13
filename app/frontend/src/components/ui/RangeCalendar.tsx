@@ -128,7 +128,7 @@ export function RangeCalendar({
 
   return (
     <div
-      className={`w-[17.5rem] p-3 select-none ${className}`}
+      className={`w-full md:w-[17.5rem] p-3 select-none ${className}`}
       role="group"
       aria-label="Calendar"
       onMouseLeave={() => {
@@ -145,7 +145,7 @@ export function RangeCalendar({
             type="button"
             aria-label="Previous month"
             onClick={() => shift(-1)}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#2b2f42] text-xs text-gray-300 transition-colors hover:bg-[#1e2333] cursor-pointer"
+            className="flex h-9 w-9 md:h-7 md:w-7 items-center justify-center rounded-md border border-[#2b2f42] text-xs text-gray-300 transition-colors hover:bg-[#1e2333] cursor-pointer"
           >
             &lsaquo;
           </button>
@@ -154,7 +154,7 @@ export function RangeCalendar({
             aria-label="Next month"
             disabled={nextDisabled}
             onClick={() => shift(1)}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#2b2f42] text-xs text-gray-300 transition-colors hover:bg-[#1e2333] disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
+            className="flex h-9 w-9 md:h-7 md:w-7 items-center justify-center rounded-md border border-[#2b2f42] text-xs text-gray-300 transition-colors hover:bg-[#1e2333] disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer"
           >
             &rsaquo;
           </button>
@@ -206,7 +206,7 @@ export function RangeCalendar({
           const dow = index % 7 // 0 = Sunday, 6 = Saturday
 
           return (
-            <div key={d.toISOString()} className="relative flex h-8 items-center justify-center">
+            <div key={d.toISOString()} className="relative flex h-10 md:h-8 items-center justify-center">
               {/* Continuous Range Band connecting start and end */}
               {mode === 'range' && lo && hi && lo.getTime() !== hi.getTime() && (
                 <>
@@ -238,9 +238,9 @@ export function RangeCalendar({
                     setHoverDate(d)
                   }
                 }}
-                className={`relative z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                className={`relative z-10 flex h-9 w-9 md:h-8 md:w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   isEdge
-                    ? 'bg-neutral-900 border border-neutral-700 text-white font-bold shadow sm:bg-indigo-600 sm:border-indigo-500'
+                    ? 'bg-indigo-600 border border-indigo-500 text-white font-bold shadow'
                     : isBetween
                     ? 'text-gray-100 font-medium hover:bg-indigo-500/30'
                     : outside || disabled

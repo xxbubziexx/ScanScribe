@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/context/AuthContext'
 import { auth } from '@/lib/api'
 import { errorMessage } from '@/types/api'
+import { ScanScribeLogo } from '@/components/ui/ScanScribeLogo'
 
 export function LoginPage() {
   const { token, login } = useAuth()
@@ -52,6 +53,7 @@ export function LoginPage() {
         <div className="ss-auth-card">
           {/* Brand */}
           <div className="mb-8 text-center">
+            <ScanScribeLogo variant="badge" size={56} className="mx-auto mb-3" />
             <h1 className="text-2xl font-bold tracking-tight text-white">ScanScribe</h1>
             <p className="mt-1 text-sm text-gray-500">Audio Transcription System</p>
           </div>

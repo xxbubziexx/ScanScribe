@@ -666,6 +666,18 @@ describe('Database Workbench Suite', () => {
     expect(await screen.findByText(/Highlighted NER Spans/i)).toBeInTheDocument()
     expect(screen.getByText('UNIT 98%')).toBeInTheDocument()
 
+    const highlightToggle = screen.getByRole('checkbox', { name: /highlight ner labels/i })
+    expect(highlightToggle).toBeChecked()
+    fireEvent.click(highlightToggle)
+    expect(highlightToggle).not.toBeChecked()
+    expect(screen.queryByText(/Highlighted NER Spans/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('UNIT 98%')).not.toBeInTheDocument()
+
+    fireEvent.click(highlightToggle)
+    expect(highlightToggle).toBeChecked()
+    expect(screen.getByText(/Highlighted NER Spans/i)).toBeInTheDocument()
+    expect(screen.getByText('UNIT 98%')).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: 'By Entity' }))
     expect(await screen.findByText('98%')).toBeInTheDocument()
     expect(screen.getByText('INIT DISP')).toBeInTheDocument()

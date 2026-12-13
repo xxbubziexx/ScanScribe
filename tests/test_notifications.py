@@ -1,6 +1,7 @@
 """Tests for startup GitHub release check and notification API routes."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -15,7 +16,9 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
 from app.routes.auth import get_current_user
+from app.schemas.notifications import NotificationRuleSettings, NotificationSettingsConfig
 from app.services import update_notifier as un
+from app.services.events_router_engine import OpenRouterRateLimitManager
 from app.services.update_notifier import UpdateNotifierService, notifier_service
 
 
@@ -299,3 +302,124 @@ async def test_notifications_api_per_user_dismissal_and_admin_recheck(notif_ctx)
         recheck = client.post("/api/notifications/check-updates")
     assert recheck.status_code == 200
     assert recheck.json()["update_status"]["latest_version"] == "2.3.0"
+
+
+def test_notification_config_and_severity_health_alerts(notif_ctx, monkeypatch, tmp_path):
+    _, active_user = notif_ctx
+    client = TestClient(app)
+
+    # Non-admin cannot view or update notification config
+    active_user["user"] = User(
+        id=2,
+        username="viewer",
+        email="viewer@localhost",
+        is_active=True,
+        is_admin=False,
+    )
+    assert client.get("/api/notifications/config").status_code == 403
+    assert client.put("/api/notifications/config", json=NotificationSettingsConfig().model_dump()).status_code == 403
+
+    # Admin reads default config and updates threshold
+    active_user["user"] = User(
+        id=1,
+        username="admin",
+        email="admin@localhost",
+        is_active=True,
+        is_admin=True,
+    )
+    r_cfg = client.get("/api/notifications/config")
+    assert r_cfg.status_code == 200
+    cfg_body = r_cfg.json()
+    assert cfg_body["pin_critical_banner"] is True
+    assert cfg_body["rules"]["disk_critical"]["enabled"] is True
+
+    cfg_body["rules"]["queue_backlog"] = NotificationRuleSettings(enabled=True, threshold=10).model_dump()
+    r_save = client.put("/api/notifications/config", json=cfg_body)
+    assert r_save.status_code == 200
+    assert r_save.json()["rules"]["queue_backlog"]["threshold"] == 10
+
+    # Trigger Critical (disk + streak), Warning (queue backlog + OpenRouter limit), and Info
+    fake_proc = SimpleNamespace(
+        consecutive_failures=4,
+        last_failure_error="CUDA out of memory",
+        model_load_error=None,
+        get_queue_count=lambda: 15,
+    )
+    fake_watcher = SimpleNamespace(
+        _ever_started=False,
+        _intentionally_stopped=False,
+        is_running=lambda: False,
+    )
+    audio_dir = tmp_path / "audio_storage"
+    audio_dir.mkdir()
+    db_file = tmp_path / "scanscribe.db"
+    db_file.write_bytes(b"")
+
+    monkeypatch.setattr(un, "get_processor", lambda: fake_proc)
+    monkeypatch.setattr(un, "get_watcher_service", lambda: fake_watcher)
+    monkeypatch.setattr(
+        un,
+        "get_settings",
+        lambda: SimpleNamespace(output_dir=audio_dir, db_path=db_file, ingest_dir=tmp_path),
+    )
+    monkeypatch.setattr(
+        un.shutil,
+        "disk_usage",
+        lambda _p: SimpleNamespace(total=100 * 1024**3, used=99 * 1024**3, free=int(0.8 * 1024**3)),
+    )
+    monkeypatch.setattr(
+        OpenRouterRateLimitManager,
+        "get_status",
+        classmethod(lambda cls: {"is_rate_limited": True, "model": "test/model", "reset_time_formatted": "00:00 UTC"}),
+    )
+
+    notifier_service.register_notification(
+        un.SystemNotification(
+            id="info-test",
+            category="info",
+            severity="info",
+            rule_id="retention_summary",
+            admin_only=True,
+            title="Cleanup Complete",
+            message="Removed 50 rows",
+            created_at="2026-12-13T10:00:00Z",
+        )
+    )
+
+    res = client.get("/api/notifications")
+    assert res.status_code == 200
+    items = res.json()["notifications"]
+    rule_ids = [n["rule_id"] for n in items]
+    severities = [n["severity"] for n in items]
+
+    # Critical alerts appear first, then warnings, then info
+    assert "disk_critical" in rule_ids
+    assert "cuda_oom_streak" in rule_ids
+    assert "queue_backlog" in rule_ids
+    assert "openrouter_limit" in rule_ids
+    assert "retention_summary" in rule_ids
+    assert severities == sorted(severities, key=lambda s: {"critical": 0, "warning": 1, "info": 2}[s])
+
+    # Non-admin viewer sees 0 ops alerts when admin_only_ops_alerts=True
+    active_user["user"] = User(
+        id=2,
+        username="viewer",
+        email="viewer@localhost",
+        is_active=True,
+        is_admin=False,
+    )
+    r_viewer = client.get("/api/notifications").json()
+    assert r_viewer["unread_count"] == 0
+
+    # Admin dismiss-all clears active feed; resolved health conditions auto-clear
+    active_user["user"] = User(
+        id=1,
+        username="admin",
+        email="admin@localhost",
+        is_active=True,
+        is_admin=True,
+    )
+    r_dismiss_all = client.post("/api/notifications/dismiss-all")
+    assert r_dismiss_all.status_code == 200
+    assert r_dismiss_all.json()["dismissed_count"] == len(items)
+    assert client.get("/api/notifications").json()["unread_count"] == 0

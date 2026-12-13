@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RangeCalendar } from '@/components/ui/RangeCalendar'
@@ -269,5 +269,96 @@ describe('Date Range Persistence (Retired)', () => {
     } finally {
       performance.getEntriesByType = origGetEntries
     }
+  })
+})
+
+describe('Mobile date picker bottom sheets', () => {
+  const origMatchMedia = window.matchMedia
+  const origOverflow = document.body.style.overflow
+
+  function stubMobileMatchMedia() {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('max-width: 767px'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+  }
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: origMatchMedia,
+    })
+    document.body.style.overflow = origOverflow
+  })
+
+  it('DatabaseDateRangePicker renders a portaled modal bottom sheet, locks scroll, and selects presets', async () => {
+    stubMobileMatchMedia()
+    const user = userEvent.setup()
+    const handleChange = vi.fn()
+
+    const { container } = render(
+      <DatabaseDateRangePicker
+        from="2026-10-01"
+        to="2026-10-01"
+        onChange={handleChange}
+        activeDates={['2026-10-01']}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: /date range/i }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(container.contains(dialog)).toBe(false)
+    expect(document.body.contains(dialog)).toBe(true)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    await user.click(screen.getByRole('button', { name: /close date picker/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe(origOverflow)
+
+    // Re-open and select a preset
+    await user.click(screen.getByRole('button', { name: /date range/i }))
+    await user.click(screen.getByRole('button', { name: /last 7 days/i }))
+    expect(handleChange).toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe(origOverflow)
+  })
+
+  it('TimeRangePicker portals modal sheet and keeps dialog open on inside mousedown before selecting preset', async () => {
+    stubMobileMatchMedia()
+    const user = userEvent.setup()
+    const handleChange = vi.fn()
+    const val: TimeRangeValue = { kind: 'preset', presetId: 'today' }
+
+    const { container } = render(<TimeRangePicker value={val} onChange={handleChange} />)
+
+    await user.click(screen.getByRole('button', { name: /today/i }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(container.contains(dialog)).toBe(false)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // Clicking inside the portaled input must not trigger outside-click close
+    const fromInput = screen.getByLabelText(/^from$/i)
+    await user.click(fromInput)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /last 6 hours/i }))
+    expect(handleChange).toHaveBeenCalledWith({ kind: 'preset', presetId: '6h' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.overflow).toBe(origOverflow)
   })
 })

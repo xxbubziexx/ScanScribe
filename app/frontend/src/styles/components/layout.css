@@ -1,3 +1,11 @@
+@layer base {
+  html,
+  body {
+    background-color: #0f1117;
+    overflow-x: clip;
+  }
+}
+
 @layer components {
   .ss-top {
     @apply sticky top-0 z-50 border-b border-white/10;
@@ -5,11 +13,11 @@
   }
 
   .ss-top-inner {
-    @apply mx-auto flex h-14 max-w-screen-2xl items-center gap-3 px-3 sm:gap-6 sm:px-4;
+    @apply flex h-14 w-full items-center gap-3 px-3 sm:gap-6 sm:px-5;
   }
 
   .ss-logo {
-    @apply shrink-0 text-lg font-bold tracking-tight text-white;
+    @apply inline-flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight text-white;
   }
 
   .ss-logo-link {
@@ -105,11 +113,11 @@
   }
 
   .ss-app {
-    @apply min-h-[100dvh] bg-[#0f1117] text-gray-100;
+    @apply min-h-[100dvh] overflow-x-clip bg-[#0f1117] text-gray-100;
   }
 
   .ss-app-main {
-    @apply w-full px-3 py-4 sm:px-6 sm:py-8 md:px-10 md:py-10;
+    @apply w-full min-w-0 px-3 py-4 sm:px-6 sm:py-8 md:px-10 md:py-10;
   }
 
   .ss-app-main--fullbleed {
@@ -122,5 +130,94 @@
 
   .ss-splash-text {
     @apply animate-pulse font-mono text-sm text-gray-500;
+  }
+}
+
+/* Radio loader: waves beacon upward from the handheld's antenna */
+@layer components {
+  .ss-radio-loader {
+    @apply flex flex-col items-center gap-3 text-gray-400;
+  }
+
+  .ss-radio-loader-label {
+    @apply font-mono text-sm tracking-wide;
+  }
+
+  .ss-radio-loader-label {
+    animation: ss-radio-text 1.6s ease-in-out infinite;
+  }
+
+  .ss-radio-dots span {
+    animation: ss-radio-dot 1.2s infinite both;
+  }
+  .ss-radio-dots span:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .ss-radio-dots span:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+
+  @keyframes ss-radio-text {
+    0%, 100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+  @keyframes ss-radio-dot {
+    0%, 80%, 100% {
+      opacity: 0.2;
+    }
+    40% {
+      opacity: 1;
+    }
+  }
+
+  .ss-radio-wave {
+    opacity: 0;
+    animation: ss-radio-wave 1.6s ease-out infinite;
+  }
+  .ss-radio-wave--2 {
+    animation-delay: 0.25s;
+  }
+  .ss-radio-wave--3 {
+    animation-delay: 0.5s;
+  }
+
+  .ss-radio-led {
+    animation: ss-radio-blink 1.2s steps(2, jump-none) infinite;
+  }
+
+  @keyframes ss-radio-wave {
+    0% {
+      opacity: 0;
+    }
+    30% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes ss-radio-blink {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.25;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ss-radio-wave {
+      animation: none;
+      opacity: 0.7;
+    }
+    .ss-radio-led,
+    .ss-radio-loader-label,
+    .ss-radio-dots span {
+      animation: none;
+    }
   }
 }

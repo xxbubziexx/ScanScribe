@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Icon } from '@/components/ui/Icon'
 
 interface ResizableSplitProps {
   left: React.ReactNode
@@ -122,7 +123,7 @@ export function ResizableSplit({
               }`}
               onClick={() => setMobileTab('transcriptions')}
             >
-              <span>📻</span>
+              <Icon name="radio" />
               <span>Transcriptions</span>
             </button>
             <button
@@ -136,7 +137,7 @@ export function ResizableSplit({
               }`}
               onClick={() => setMobileTab('console')}
             >
-              <span>💻</span>
+              <Icon name="monitor" />
               <span>Console</span>
             </button>
           </div>

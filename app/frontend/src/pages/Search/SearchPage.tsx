@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { insights } from '@/lib/insights'
 import type { LogEntry, SearchFilters, TalkgroupEntry } from '@/types/insights'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
+import { Icon } from '@/components/ui/Icon'
+import { RadioLoader } from '@/components/ui/RadioLoader'
 import { useAdminCapability } from '@/hooks/useAdminCapability'
 import { getInitialDateRange, isPageReload, todayIso } from '@/lib/dateSelection'
 import { formatBytes } from '@/pages/Database/utils/formatBytes'
@@ -157,6 +159,7 @@ export function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [tgSearch, setTgSearch] = useState('')
   const [tgOpen, setTgOpen] = useState(false)
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const tgDropRef = useRef<HTMLDivElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -261,6 +264,16 @@ export function SearchPage() {
     setSearchParams(params, { replace: true })
   }, [dateFrom, dateTo, filters, setSearchParams])
 
+  // Stop playing audio when leaving SearchPage
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current = null
+      }
+    }
+  }, [])
+
   // Close TG dropdown on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -347,12 +360,14 @@ export function SearchPage() {
     (tg.talkgroup ?? '').toLowerCase().includes(tgSearch.toLowerCase()),
   )
 
-  const activeFilterCount =
-    (filters.keyword ? 1 : 0) +
+  const secondaryFilterCount =
     filters.talkgroups.length +
     (filters.radioId?.trim() ? 1 : 0) +
     (filters.hour ? 1 : 0) +
-    (filters.sort !== 'newest' ? 1 : 0)
+    (filters.sort !== 'newest' ? 1 : 0) +
+    (filters.limit !== 50 ? 1 : 0)
+
+  const activeFilterCount = (filters.keyword ? 1 : 0) + secondaryFilterCount
 
   return (
     <div className="w-full space-y-4">
@@ -389,56 +404,83 @@ export function SearchPage() {
         </div>
 
         {/* Filter Controls Row */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {/* Keyword Search */}
-          <div className="relative">
-            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-              <SearchIcon className="h-3.5 w-3.5" />
-            </span>
-            <input
-              type="text"
-              placeholder="Search transcript text…"
-              value={filters.keyword}
-              onChange={(e) => setFilters((prev) => ({ ...prev, keyword: e.target.value }))}
-              className="w-full rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-8 text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-indigo-500 focus:outline-none"
-            />
-            {filters.keyword && (
-              <button
-                type="button"
-                onClick={() => setFilters((prev) => ({ ...prev, keyword: '' }))}
-                className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-500 hover:text-gray-300"
-              >
-                ✕
-              </button>
-            )}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          {/* Keyword Search + Mobile Filters Toggle */}
+          <div className="flex items-center gap-2 sm:block">
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
+                <SearchIcon className="h-3.5 w-3.5" />
+              </span>
+              <input
+                type="text"
+                aria-label="Search transcript text"
+                placeholder="Search transcript text…"
+                value={filters.keyword}
+                onChange={(e) => setFilters((prev) => ({ ...prev, keyword: e.target.value }))}
+                className="w-full min-h-[44px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-9 text-sm sm:text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-indigo-500 focus:outline-none"
+              />
+              {filters.keyword && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setFilters((prev) => ({ ...prev, keyword: '' }))}
+                  className="absolute inset-y-0 right-0 flex min-w-[36px] items-center justify-center text-gray-500 hover:text-gray-300 cursor-pointer"
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-expanded={mobileFiltersOpen}
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              className={`sm:hidden inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                mobileFiltersOpen || secondaryFilterCount > 0
+                  ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                  : 'border-white/10 bg-black/40 text-gray-300 hover:border-white/20'
+              }`}
+            >
+              <Icon name="settings" size={14} />
+              <span>Filters</span>
+              {secondaryFilterCount > 0 && (
+                <span className="rounded bg-indigo-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {secondaryFilterCount}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* Radio ID Filter */}
-          <div className="relative">
+          <div className={`relative ${mobileFiltersOpen ? 'block' : 'hidden'} sm:block`}>
             <input
               type="text"
+              aria-label="Filter Radio ID"
               placeholder="Filter Radio ID…"
               value={filters.radioId ?? ''}
               onChange={(e) => setFilters((prev) => ({ ...prev, radioId: e.target.value }))}
-              className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 font-mono text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-emerald-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 px-3 py-2 pr-9 font-mono text-sm sm:text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-emerald-500 focus:outline-none"
             />
             {filters.radioId && (
               <button
                 type="button"
+                aria-label="Clear Radio ID filter"
                 onClick={() => setFilters((prev) => ({ ...prev, radioId: '' }))}
-                className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-500 hover:text-gray-300"
+                className="absolute inset-y-0 right-0 flex min-w-[36px] items-center justify-center text-gray-500 hover:text-gray-300 cursor-pointer"
               >
-                ✕
+                <Icon name="close" size={14} />
               </button>
             )}
           </div>
 
           {/* Talkgroup Filter Dropdown */}
-          <div className="relative" ref={tgDropRef}>
+          <div
+            className={`relative ${mobileFiltersOpen ? 'block' : 'hidden'} sm:block`}
+            ref={tgDropRef}
+          >
             <button
               type="button"
               onClick={() => setTgOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-gray-200 hover:border-white/20"
+              className="flex min-h-[42px] sm:min-h-0 w-full items-center justify-between rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm sm:text-xs text-gray-200 hover:border-white/20 cursor-pointer"
             >
               <span className="truncate">
                 {filters.talkgroups.length === 0
@@ -449,14 +491,25 @@ export function SearchPage() {
             </button>
 
             {tgOpen && (
-              <div className="absolute left-0 top-full z-30 mt-1 max-h-64 w-72 overflow-y-auto rounded-lg border border-white/10 bg-gray-950 p-2 shadow-2xl">
-                <input
-                  type="text"
-                  placeholder="Filter talkgroups…"
-                  value={tgSearch}
-                  onChange={(e) => setTgSearch(e.target.value)}
-                  className="mb-2 w-full rounded border border-white/10 bg-black/50 px-2 py-1 text-xs text-gray-200 placeholder-gray-500 focus:outline-none"
-                />
+              <div className="absolute left-0 top-full z-40 mt-1 max-h-64 w-full sm:w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-white/10 bg-gray-950 p-2 shadow-2xl">
+                <div className="mb-2 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Filter talkgroups…"
+                    value={tgSearch}
+                    onChange={(e) => setTgSearch(e.target.value)}
+                    className="min-w-0 flex-1 rounded border border-white/10 bg-black/50 px-2.5 py-1.5 sm:py-1 text-xs text-gray-200 placeholder-gray-500 focus:outline-none"
+                  />
+                  {filters.talkgroups.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters((prev) => ({ ...prev, talkgroups: [] }))}
+                      className="shrink-0 rounded border border-white/10 px-2 py-1.5 sm:py-1 text-[11px] text-gray-400 hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
                 <div className="space-y-0.5">
                   {filteredTgList.length === 0 ? (
                     <p className="py-2 text-center text-xs text-gray-500">No talkgroups found</p>
@@ -467,7 +520,7 @@ export function SearchPage() {
                       return (
                         <label
                           key={name}
-                          className="flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs text-gray-300 hover:bg-white/5"
+                          className="flex min-h-[40px] sm:min-h-0 cursor-pointer items-center justify-between rounded px-2 py-2 sm:py-1 text-xs text-gray-300 hover:bg-white/5"
                         >
                           <div className="flex items-center gap-2">
                             <input
@@ -489,11 +542,12 @@ export function SearchPage() {
           </div>
 
           {/* Hour Filter */}
-          <div>
+          <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} sm:block`}>
             <select
+              aria-label="Filter by hour"
               value={filters.hour}
               onChange={(e) => setFilters((prev) => ({ ...prev, hour: e.target.value }))}
-              className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-gray-200 transition-colors focus:border-indigo-500 focus:outline-none"
+              className="w-full min-h-[42px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm sm:text-xs text-gray-200 transition-colors focus:border-indigo-500 focus:outline-none"
             >
               <option value="">All Hours</option>
               {Array.from({ length: 24 }, (_, i) => (
@@ -505,13 +559,14 @@ export function SearchPage() {
           </div>
 
           {/* Sort & Limit */}
-          <div className="flex items-center gap-2">
+          <div className={`${mobileFiltersOpen ? 'flex' : 'hidden'} sm:flex items-center gap-2`}>
             <select
+              aria-label="Sort results"
               value={filters.sort}
               onChange={(e) =>
                 setFilters((prev) => ({ ...prev, sort: e.target.value as SearchFilters['sort'] }))
               }
-              className="w-1/2 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-gray-200 focus:border-indigo-500 focus:outline-none"
+              className="w-1/2 min-h-[42px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 text-sm sm:text-xs text-gray-200 focus:border-indigo-500 focus:outline-none"
             >
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
@@ -519,9 +574,10 @@ export function SearchPage() {
               <option value="shortest">Shortest duration</option>
             </select>
             <select
+              aria-label="Results limit"
               value={filters.limit}
               onChange={(e) => setFilters((prev) => ({ ...prev, limit: Number(e.target.value) }))}
-              className="w-1/2 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-gray-200 focus:border-indigo-500 focus:outline-none"
+              className="w-1/2 min-h-[42px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-2 text-sm sm:text-xs text-gray-200 focus:border-indigo-500 focus:outline-none"
             >
               <option value="25">25 items</option>
               <option value="50">50 items</option>
@@ -542,43 +598,46 @@ export function SearchPage() {
             {filters.talkgroups.map((tg) => (
               <span
                 key={tg}
-                className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300"
+                className="inline-flex items-center gap-1 rounded bg-indigo-500/20 py-1 px-2.5 sm:py-0.5 sm:px-2 text-[11px] font-medium text-indigo-300"
               >
                 TG: {tg}
                 <button
                   type="button"
                   onClick={() => toggleTg(tg)}
-                  className="hover:text-white"
+                  className="flex min-w-[24px] min-h-[24px] sm:min-w-0 sm:min-h-0 items-center justify-center hover:text-white cursor-pointer"
                   title="Remove talkgroup filter"
+                  aria-label={`Remove talkgroup ${tg}`}
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             ))}
 
             {filters.radioId?.trim() && (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 py-1 px-2.5 sm:py-0.5 sm:px-2 font-mono text-[11px] font-medium text-emerald-300">
                 RID: {filters.radioId}
                 <button
                   type="button"
                   onClick={() => setFilters((prev) => ({ ...prev, radioId: '' }))}
-                  className="hover:text-white"
+                  className="flex min-w-[24px] min-h-[24px] sm:min-w-0 sm:min-h-0 items-center justify-center hover:text-white cursor-pointer"
                   title="Remove Radio ID filter"
+                  aria-label="Remove Radio ID filter"
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             )}
 
             {filters.hour && (
-              <span className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              <span className="inline-flex items-center gap-1 rounded bg-indigo-500/20 py-1 px-2.5 sm:py-0.5 sm:px-2 text-[11px] font-medium text-indigo-300">
                 {hourLabel(Number(filters.hour))}
                 <button
                   type="button"
                   onClick={() => setFilters((prev) => ({ ...prev, hour: '' }))}
-                  className="hover:text-white"
+                  className="flex min-w-[24px] min-h-[24px] sm:min-w-0 sm:min-h-0 items-center justify-center hover:text-white cursor-pointer"
+                  aria-label="Remove hour filter"
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             )}
@@ -613,8 +672,8 @@ export function SearchPage() {
       {/* Results Feed */}
       <div className="space-y-2">
         {loading ? (
-          <div className="ss-glass-panel py-12 text-center text-xs text-gray-500">
-            Searching transmissions…
+          <div className="ss-glass-panel py-10 flex justify-center">
+            <RadioLoader label="Searching transmissions" size={84} />
           </div>
         ) : results.length === 0 ? (
           <div className="ss-glass-panel py-12 text-center text-xs text-gray-500">
@@ -645,22 +704,103 @@ export function SearchPage() {
                 }`}
               >
                 {/* Header Metadata Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                     {/* Talkgroup */}
-                    <span className="rounded-sm border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-xs font-bold text-sky-300">
+                    <span className="max-w-[175px] truncate rounded-sm border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-xs font-bold text-sky-300 sm:max-w-none">
                       {entry.talkgroup ?? 'N/A'}
                     </span>
 
+                    {/* Timestamp */}
+                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      {entry.timestamp ? (
+                        <>
+                          <span className={dateFrom !== dateTo ? 'inline' : 'hidden sm:inline'}>
+                            {formatDateShort(entry.timestamp)}{' '}
+                          </span>
+                          <span className="font-semibold text-slate-100">
+                            {formatTime(entry.timestamp)}
+                          </span>
+                        </>
+                      ) : (
+                        ''
+                      )}
+                    </span>
+
+                    {/* Duration */}
+                    {entry.duration !== undefined && entry.duration !== null && (
+                      <span className="rounded-sm border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                        {entry.duration.toFixed(1)}s
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Actions on right */}
+                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                    {hasAudio && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleAudio(entry.id, entry.audio_path)
+                        }}
+                        className={`inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-sm border px-3 py-1.5 sm:px-2.5 sm:py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          isPlaying
+                            ? 'border-amber-500/40 bg-amber-600 text-white'
+                            : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/30'
+                        }`}
+                        title={isPlaying ? 'Stop audio' : 'Play transmission audio'}
+                      >
+                        {isPlaying ? <StopIcon className="h-3 w-3" /> : <PlayIcon className="h-3 w-3" />}
+                        <span>{isPlaying ? 'Stop' : 'Play'}</span>
+                      </button>
+                    )}
+
+                    <span
+                      className="p-1 text-slate-400 hover:text-slate-200 transition-colors"
+                      title={isExpanded ? 'Click to collapse details' : 'Click to expand full details'}
+                    >
+                      <ChevronDownIcon
+                        className={`h-4 w-4 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180 text-indigo-400' : ''
+                        }`}
+                      />
+                    </span>
+                  </div>
+                </div>
+
+                {/* Hero Transcript Preview (hidden when expanded so transcript isn't duplicated) */}
+                {!isExpanded && (
+                  <p
+                    className={
+                      isVadRejected
+                        ? 'mt-2 font-mono text-xs italic text-zinc-500'
+                        : 'font-transcript mt-2.5 text-[15.5px] sm:text-[15px] leading-[1.6] tracking-[0.005em] font-normal text-white antialiased line-clamp-3 sm:line-clamp-2'
+                    }
+                  >
+                    {highlight(entry.transcript, filters.keyword)}
+                  </p>
+                )}
+
+                {/* Secondary Metadata & NER Tag Strip */}
+                {(entry.radio_alias ||
+                  entry.radio_id ||
+                  entry.system_name ||
+                  (entry.confidence !== undefined && entry.confidence !== null) ||
+                  attached.length > 0 ||
+                  hasAnyEntities) && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
                     {/* Radio ID / Alias & System */}
                     {(entry.radio_alias || entry.radio_id) && (
                       <button
                         type="button"
-                        onClick={() =>
-                          entry.radio_id &&
-                          setFilters((prev) => ({ ...prev, radioId: entry.radio_id ?? '' }))
-                        }
-                        className="rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (entry.radio_id) {
+                            setFilters((prev) => ({ ...prev, radioId: entry.radio_id ?? '' }))
+                          }
+                        }}
+                        className="rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
                         title={entry.radio_id ? `Filter by Radio ID ${entry.radio_id}` : undefined}
                       >
                         {entry.radio_alias
@@ -674,21 +814,6 @@ export function SearchPage() {
                       </span>
                     )}
 
-                    {/* Timestamp */}
-                    <span className="font-mono text-xs text-slate-400">
-                      {entry.timestamp ? formatDateShort(entry.timestamp) : ''}{' '}
-                      <span className="font-semibold text-slate-100">
-                        {entry.timestamp ? formatTime(entry.timestamp) : ''}
-                      </span>
-                    </span>
-
-                    {/* Duration */}
-                    {entry.duration !== undefined && entry.duration !== null && (
-                      <span className="rounded-sm border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
-                        {entry.duration.toFixed(1)}s
-                      </span>
-                    )}
-
                     {/* Whisper ASR Confidence */}
                     {entry.confidence !== undefined && entry.confidence !== null && (
                       <span
@@ -698,6 +823,19 @@ export function SearchPage() {
                         {Math.round(entry.confidence * 100)}%
                       </span>
                     )}
+
+                    {/* Attached Events */}
+                    {attached.map((ev) => (
+                      <Link
+                        key={ev.id}
+                        to={`/events?incident=${ev.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="rounded-sm border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25"
+                        title={`Attached Event: ${ev.event_id}`}
+                      >
+                        Incident #{ev.event_id}
+                      </Link>
+                    ))}
 
                     {/* Dynamic NER Badges (display IF present) */}
                     {entities.units && entities.units.length > 0 && (
@@ -746,65 +884,7 @@ export function SearchPage() {
                       </span>
                     )}
                   </div>
-
-                  {/* Actions on right */}
-                  <div className="flex items-center gap-2">
-                    {attached.map((ev) => (
-                      <Link
-                        key={ev.id}
-                        to={`/events?incident=${ev.id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="rounded-sm border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-300 hover:bg-indigo-500/25"
-                        title={`Attached Event: ${ev.event_id}`}
-                      >
-                        Incident #{ev.event_id}
-                      </Link>
-                    ))}
-
-                    {hasAudio && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          toggleAudio(entry.id, entry.audio_path)
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-sm border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                          isPlaying
-                            ? 'border-amber-500/40 bg-amber-600 text-white'
-                            : 'border-indigo-500/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/30'
-                        }`}
-                        title={isPlaying ? 'Stop audio' : 'Play transmission audio'}
-                      >
-                        {isPlaying ? <StopIcon className="h-3 w-3" /> : <PlayIcon className="h-3 w-3" />}
-                        <span>{isPlaying ? 'Stop' : 'Play'}</span>
-                      </button>
-                    )}
-
-                    <span
-                      className="p-1 text-slate-400 hover:text-slate-200 transition-colors"
-                      title={isExpanded ? 'Click to collapse details' : 'Click to expand full details'}
-                    >
-                      <ChevronDownIcon
-                        className={`h-4 w-4 transition-transform duration-200 ${
-                          isExpanded ? 'rotate-180 text-indigo-400' : ''
-                        }`}
-                      />
-                    </span>
-                  </div>
-                </div>
-
-                {/* Collapsed Transcript Preview */}
-                <p
-                  className={
-                    isVadRejected
-                      ? 'mt-2 font-mono text-xs italic text-zinc-500'
-                      : `mt-2 text-[13.5px] leading-relaxed font-medium text-slate-50 ${
-                          isExpanded ? '' : 'line-clamp-2'
-                        }`
-                  }
-                >
-                  {highlight(entry.transcript, filters.keyword)}
-                </p>
+                )}
 
                 {/* Expanded Accordion Details */}
                 {isExpanded && (
@@ -813,7 +893,7 @@ export function SearchPage() {
                     onClick={(e) => e.stopPropagation()}
                   >
                     {/* Full Transcription Container */}
-                    <div className="rounded-sm border border-[#1e2638] bg-[#090d16] p-3">
+                    <div className="rounded-sm border border-[#1e2638] border-l-2 border-l-indigo-400/70 bg-[#090d16] p-3.5">
                       <div className="mb-1.5 flex items-center justify-between text-[11px]">
                         <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-400">
                           Full Transcription
@@ -821,7 +901,7 @@ export function SearchPage() {
                         <button
                           type="button"
                           onClick={() => copyTranscript(entry.id, entry.transcript)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                          className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 px-2.5 py-1.5 sm:px-1.5 sm:py-0.5 text-[11px] font-semibold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
                           title="Copy transcript text"
                         >
                           {copiedId === entry.id ? (
@@ -841,7 +921,7 @@ export function SearchPage() {
                         className={
                           isVadRejected
                             ? 'font-mono text-xs italic text-zinc-500 whitespace-pre-wrap select-text'
-                            : 'text-sm font-medium leading-relaxed text-slate-50 whitespace-pre-wrap select-text'
+                            : 'font-transcript text-[16px] sm:text-[15.5px] leading-[1.65] tracking-[0.005em] text-white antialiased whitespace-pre-wrap select-text'
                         }
                       >
                         {highlight(entry.transcript, filters.keyword)}
@@ -867,7 +947,7 @@ export function SearchPage() {
                                     key={i}
                                     type="button"
                                     onClick={() => setFilters((prev) => ({ ...prev, keyword: u }))}
-                                    className="rounded-sm bg-sky-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/40 transition-colors cursor-pointer"
+                                    className="rounded-sm bg-sky-500/20 px-2 py-1 sm:px-1.5 sm:py-0.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/40 transition-colors cursor-pointer"
                                     title={`Click to search for "${u}"`}
                                   >
                                     {u}
@@ -891,7 +971,7 @@ export function SearchPage() {
                                     key={i}
                                     type="button"
                                     onClick={() => setFilters((prev) => ({ ...prev, keyword: loc }))}
-                                    className="rounded-sm bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/40 transition-colors cursor-pointer"
+                                    className="rounded-sm bg-emerald-500/20 px-2 py-1 sm:px-1.5 sm:py-0.5 font-mono text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/40 transition-colors cursor-pointer"
                                     title={`Click to search for "${loc}"`}
                                   >
                                     {loc}
@@ -915,7 +995,7 @@ export function SearchPage() {
                                     key={i}
                                     type="button"
                                     onClick={() => setFilters((prev) => ({ ...prev, keyword: ct }))}
-                                    className="rounded-sm bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/40 transition-colors cursor-pointer"
+                                    className="rounded-sm bg-amber-500/20 px-2 py-1 sm:px-1.5 sm:py-0.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/40 transition-colors cursor-pointer"
                                     title={`Click to search for "${ct}"`}
                                   >
                                     {ct}

@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
 import { onboardingApi, type SourceMode } from '@/lib/onboarding'
 import { errorMessage } from '@/types/api'
+import { ScanScribeLogo } from '@/components/ui/ScanScribeLogo'
 import { AccountStep } from './steps/AccountStep'
 import { RadioSourceStep } from './steps/RadioSourceStep'
 import { MetadataStep } from './steps/MetadataStep'
@@ -169,13 +170,16 @@ export function OnboardingPage() {
       <div className="mx-auto w-full max-w-3xl space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
-              ScanScribe Station Setup
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-              First-Run Onboarding Wizard
-            </h1>
+          <div className="flex items-center gap-4">
+            <ScanScribeLogo variant="hybrid" size={44} className="shrink-0" />
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-400">
+                ScanScribe Station Setup
+              </p>
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                First-Run Onboarding Wizard
+              </h1>
+            </div>
           </div>
           {isAdmin && (
             <button

@@ -5,6 +5,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 're
 import { Link } from 'react-router-dom'
 import type { PipelineEvent } from '@/pages/Events/IncidentsPage'
 import { formatTimeOnly, splitBadgeEntries, typeDisplayFor } from '@/pages/Events/IncidentsPage'
+import { Icon, iconSvgString, type IconName } from '@/components/ui/Icon'
 
 interface CommandCenterMapProps {
   events: PipelineEvent[]
@@ -237,7 +238,7 @@ function getMarkerColor(
   bg: string
   border: string
   pulse: string
-  icon: string
+  icon: IconName
 } {
   const typeStr = (eventType || '').toLowerCase()
   const bcStr = (broadcastType || '').toLowerCase()
@@ -248,7 +249,7 @@ function getMarkerColor(
     typeStr.includes('alarm') ||
     typeStr.includes('hazmat')
   ) {
-    return { bg: '#ef4444', border: '#fca5a5', pulse: 'rgba(239, 68, 68, 0.4)', icon: '🔥' }
+    return { bg: '#ef4444', border: '#fca5a5', pulse: 'rgba(239, 68, 68, 0.4)', icon: 'flame' }
   }
   if (
     typeStr.includes('police') ||
@@ -256,7 +257,7 @@ function getMarkerColor(
     typeStr.includes('chase') ||
     bcStr.includes('attempt_to_locate')
   ) {
-    return { bg: '#3b82f6', border: '#93c5fd', pulse: 'rgba(59, 130, 246, 0.4)', icon: '🚔' }
+    return { bg: '#3b82f6', border: '#93c5fd', pulse: 'rgba(59, 130, 246, 0.4)', icon: 'shield' }
   }
   if (
     typeStr.includes('med') ||
@@ -264,16 +265,16 @@ function getMarkerColor(
     typeStr.includes('injury') ||
     typeStr.includes('rescue')
   ) {
-    return { bg: '#f59e0b', border: '#fcd34d', pulse: 'rgba(245, 158, 11, 0.4)', icon: '🚑' }
+    return { bg: '#f59e0b', border: '#fcd34d', pulse: 'rgba(245, 158, 11, 0.4)', icon: 'cross' }
   }
   if (
     bcStr.includes('storm_warning') ||
     typeStr.includes('weather') ||
     typeStr.includes('tornado')
   ) {
-    return { bg: '#8b5cf6', border: '#c4b5fd', pulse: 'rgba(139, 92, 246, 0.4)', icon: '⚠️' }
+    return { bg: '#8b5cf6', border: '#c4b5fd', pulse: 'rgba(139, 92, 246, 0.4)', icon: 'warning' }
   }
-  return { bg: '#06b6d4', border: '#67e8f9', pulse: 'rgba(6, 182, 212, 0.4)', icon: '📍' }
+  return { bg: '#06b6d4', border: '#67e8f9', pulse: 'rgba(6, 182, 212, 0.4)', icon: 'pin' }
 }
 
 function createIncidentDivIcon(
@@ -289,7 +290,7 @@ function createIncidentDivIcon(
     <div class="ss-map-pin ${isSelected ? 'ss-map-pin--selected' : ''} ${isAnimating ? 'ss-map-pin--animating' : ''} ${isEditable ? 'ss-map-pin--editable' : ''}">
       ${isMostRecent ? `<div class="ss-map-pin-pulse" style="background: ${color.pulse};"></div>` : ''}
       <div class="ss-map-pin-circle" style="background: ${color.bg}; border-color: ${isEditable ? '#f59e0b' : isSelected ? '#eab308' : color.border};">
-        <span>${isEditable ? '✋' : color.icon}</span>
+        <span>${iconSvgString(isEditable ? 'move' : color.icon, 16)}</span>
       </div>
     </div>
   `
@@ -483,7 +484,7 @@ function CommandCenterMapComponent({
 
                   <div className="bg-black/30 rounded p-2 border border-white/5 flex flex-col gap-1 text-xs shrink-0">
                     <p className="font-semibold text-gray-200 flex items-center gap-1">
-                      <span>📍</span> {ev.location || 'Unknown location'}
+                      <Icon name="pin" /> {ev.location || 'Unknown location'}
                     </p>
                     {ev.resolvedAddress && (
                       <p className="text-[11px] text-gray-400 leading-tight">
@@ -517,13 +518,13 @@ function CommandCenterMapComponent({
                     className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-semibold transition text-center shadow-sm shrink-0 min-h-[38px]"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span>📋</span> Open in Incidents Hub &rarr;
+                    <Icon name="list" /> Open in Incidents Hub &rarr;
                   </Link>
 
                   {isEditable ? (
                     <div className="flex items-center justify-between gap-1.5 text-[10px] text-amber-300 bg-amber-500/15 px-2.5 py-1.5 rounded border border-amber-500/30 shrink-0">
                       <span className="flex items-center gap-1 font-semibold">
-                        <span>✋</span> Marker Unlocked: Drag to reposition
+                        <Icon name="move" /> Marker Unlocked: Drag to reposition
                       </span>
                       {editableEventId === ev.eventId && (
                         <button
@@ -541,7 +542,7 @@ function CommandCenterMapComponent({
                   ) : (
                     <div className="flex items-center justify-between gap-2 text-[10px] bg-white/5 px-2.5 py-1.5 rounded border border-white/10 shrink-0">
                       <span className="text-gray-400 flex items-center gap-1">
-                        <span>🔒</span> Pin location locked
+                        <Icon name="lock" /> Pin location locked
                       </span>
                       <button
                         type="button"
@@ -552,7 +553,7 @@ function CommandCenterMapComponent({
                         }}
                         title="Unlock marker to move its location"
                       >
-                        <span>✏️</span> Move Pin
+                        <Icon name="edit" /> Move Pin
                       </button>
                     </div>
                   )}
@@ -606,7 +607,7 @@ function CommandCenterMapComponent({
       {editableEventId && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100vw-2rem)] max-w-md bg-amber-950/95 border border-amber-400/60 shadow-2xl text-white px-3 py-2 rounded-xl flex items-center justify-between gap-2 backdrop-blur-md animate-pulse">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-base shrink-0">✋</span>
+            <Icon name="move" className="text-base shrink-0" />
             <span className="text-xs font-semibold text-amber-200 truncate">
               Drag marker to reposition pin
             </span>
@@ -625,7 +626,7 @@ function CommandCenterMapComponent({
       {isPlacingPin && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] w-[calc(100vw-2rem)] max-w-md bg-indigo-950/95 border border-indigo-400/60 shadow-2xl text-white px-3 py-2 rounded-xl flex items-center justify-between gap-2 backdrop-blur-md animate-pulse">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-base shrink-0">📍</span>
+            <Icon name="pin" className="text-base shrink-0" />
             <span className="text-xs font-semibold truncate">Click on map to drop pin</span>
           </div>
           {onCancelPlacePin && (

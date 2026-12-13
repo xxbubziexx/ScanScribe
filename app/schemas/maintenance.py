@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for maintenance endpoints."""
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RetentionConfigResponse(BaseModel):
@@ -9,6 +9,36 @@ class RetentionConfigResponse(BaseModel):
 
     retention_days: int
     cleanup_hour: int
+    save_audio_for_playback: bool = True
+
+
+class StoragePolicyUpdateRequest(BaseModel):
+    """Admin request to update persistent storage retention settings."""
+
+    save_audio_for_playback: bool
+    retention_days: int = Field(..., ge=0, le=3650)
+    cleanup_hour: int = Field(..., ge=0, le=23)
+
+
+class DatabaseOptimizeRequest(BaseModel):
+    """Request to checkpoint WAL and/or compact the SQLite database."""
+
+    mode: Literal["optimize", "checkpoint", "vacuum"] = "optimize"
+
+
+class DatabaseOptimizeResponse(BaseModel):
+    """Result metrics from WAL checkpoint / VACUUM optimization."""
+    model_config = ConfigDict(from_attributes=True)
+
+    mode: str
+    message: str
+    db_bytes_before: int = 0
+    db_bytes_after: int = 0
+    wal_bytes_before: int = 0
+    wal_bytes_after: int = 0
+    bytes_reclaimed: int = 0
+    checkpointed: bool = False
+    vacuumed: bool = False
 
 
 class DatabaseStatsResponse(BaseModel):
@@ -114,14 +144,38 @@ class DatabaseOverviewResponse(BaseModel):
     total_audio_duration_seconds: float = 0.0
 
 
+class PurgeRequest(BaseModel):
+    """Request to purge or preview-purge historical entries."""
+
+    retention_days: int = Field(..., ge=0, le=3650)
+    dry_run: bool = False
+    vacuum: bool = False
+
+
 class PurgeResponse(BaseModel):
-    """Response returned upon purging historical entries."""
+    """Response returned upon purging or dry-running historical entries."""
     model_config = ConfigDict(from_attributes=True)
 
     message: str
     deleted_count: int
     audio_files_deleted: int
     cutoff_date: Optional[str] = None
+    dry_run: bool = False
+    log_entries: int = 0
+    span_store: int = 0
+    entity_observations: int = 0
+    event_links: int = 0
+    events: int = 0
+    events_skipped_open: int = 0
+    hour_summaries: int = 0
+    pipeline_debug_logs: int = 0
+    audio_bytes_freed: int = 0
+    audio_files_missing: int = 0
+    audio_files_failed: int = 0
+    orphan_files_deleted: int = 0
+    orphan_bytes_freed: int = 0
+    empty_dirs_removed: int = 0
+    vacuumed: bool = False
 
 
 class RedactSsnResponse(BaseModel):

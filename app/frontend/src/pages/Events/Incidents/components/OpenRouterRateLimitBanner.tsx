@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { eventsApi } from '@/lib/events'
 import { formatCountdown } from '../utils/incidentFormatters'
+import { Icon } from '@/components/ui/Icon'
 
 export function OpenRouterRateLimitBanner() {
   const rateLimitQuery = useQuery({
@@ -88,7 +89,9 @@ export function OpenRouterRateLimitBanner() {
 
         <div className="ss-rate-limit-banner__info">
           <div className="ss-rate-limit-target">
-            <span>⏱️ Target Reset Time:</span>
+            <span className="inline-flex items-center gap-1">
+              <Icon name="clock" size={13} /> Target Reset Time:
+            </span>
             <strong className="text-amber-200">{localResetTime || utcResetTime}</strong>
             {localResetTime && utcResetTime && (
               <span className="text-amber-400/70 text-xs font-mono">({utcResetTime})</span>
@@ -103,12 +106,12 @@ export function OpenRouterRateLimitBanner() {
         <div className="ss-rate-limit-banner__actions">
           <button
             type="button"
-            className="ss-btn-ghost text-xs py-1.5 px-3 flex items-center gap-1 shrink-0"
+            className="ss-btn-ghost text-xs min-h-[38px] md:min-h-0 py-1.5 px-3 flex items-center gap-1 shrink-0"
             onClick={() => void rateLimitQuery.refetch()}
             disabled={rateLimitQuery.isFetching}
             title="Check if rate limit has expired"
           >
-            <span>🔄</span> {rateLimitQuery.isFetching ? 'Checking…' : 'Check Now'}
+            <Icon name="refresh" /> {rateLimitQuery.isFetching ? 'Checking…' : 'Check Now'}
           </button>
         </div>
       </div>

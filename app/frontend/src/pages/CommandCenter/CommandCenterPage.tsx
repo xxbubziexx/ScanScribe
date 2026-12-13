@@ -14,6 +14,7 @@ import { toPipelineEvent, getEventActivityTime } from '@/pages/Events/IncidentsP
 import { CommandCenterMap } from './CommandCenterMap'
 import { CommandCenterFeed, type FilterMode, type Timeframe } from './CommandCenterFeed'
 import { CommandCenterTelemetry } from './CommandCenterTelemetry'
+import { Icon } from '@/components/ui/Icon'
 
 const WS_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
 
@@ -322,7 +323,7 @@ export function CommandCenterPage() {
         <div className="flex w-full items-center justify-between gap-2">
           <div className="ss-cc-title-group">
             <h1 className="ss-cc-title">
-              <span className="text-xl">🗺️</span> Command Center
+              <Icon name="map" className="text-xl" /> Command Center
             </h1>
             <div className="ss-cc-live-badge">
               <span className="ss-cc-live-dot"></span>
@@ -344,7 +345,7 @@ export function CommandCenterPage() {
                 aria-haspopup="dialog"
                 aria-label="Map Options"
               >
-                <span>⚙️</span> <span className="hidden sm:inline">Map Options</span>
+                <Icon name="settings" /> <span className="hidden sm:inline">Map Options</span>
               </button>
               {mapOptionsOpen && (
                 <div
@@ -383,7 +384,7 @@ export function CommandCenterPage() {
                     <span
                       className={mapOptions.unlockAllPins ? 'text-amber-400 font-semibold' : ''}
                     >
-                      {mapOptions.unlockAllPins ? '🔓 All Pins Unlocked' : '🔒 Lock All Pins'}
+                      <Icon name={mapOptions.unlockAllPins ? 'unlock' : 'lock'} />{' '}{mapOptions.unlockAllPins ? 'All Pins Unlocked' : 'Lock All Pins'}
                     </span>
                   </label>
                 </div>
@@ -397,7 +398,7 @@ export function CommandCenterPage() {
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
               aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
-              <span>{isFullscreen ? '⛶' : '🖵'}</span>{' '}
+              <Icon name={isFullscreen ? 'expand' : 'monitor'} />{' '}
               <span className="hidden sm:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
             </button>
 
@@ -411,7 +412,7 @@ export function CommandCenterPage() {
               title="Refresh All"
               aria-label="Refresh All"
             >
-              <span>🔄</span> <span className="hidden sm:inline">Refresh</span>
+              <Icon name="refresh" /> <span className="hidden sm:inline">Refresh</span>
             </button>
 
             <Link
@@ -419,7 +420,7 @@ export function CommandCenterPage() {
               className="ss-btn-ghost text-xs py-1.5 px-2.5 hidden sm:flex items-center gap-1 whitespace-nowrap shrink-0 min-h-[38px]"
               title="Incidents Hub"
             >
-              <span>📋</span> Incidents Hub
+              <Icon name="list" /> Incidents Hub
             </Link>
 
             <Link
@@ -427,7 +428,7 @@ export function CommandCenterPage() {
               className="ss-btn-ghost text-xs py-1.5 px-2.5 hidden sm:flex items-center gap-1 whitespace-nowrap shrink-0 min-h-[38px]"
               title="Audio Console"
             >
-              <span>🎧</span> Audio Console
+              <Icon name="headphones" /> Audio Console
             </Link>
           </div>
         </div>
@@ -446,7 +447,7 @@ export function CommandCenterPage() {
               }`}
               onClick={() => setActiveTab('map')}
             >
-              <span>🗺️</span> <span>Map</span>
+              <Icon name="map" /> <span>Map</span>
             </button>
             <button
               type="button"
@@ -459,7 +460,7 @@ export function CommandCenterPage() {
               }`}
               onClick={() => setActiveTab('feed')}
             >
-              <span>📋</span> <span>Feed ({filteredEvents.length})</span>
+              <Icon name="list" /> <span>Feed ({filteredEvents.length})</span>
             </button>
           </div>
         </div>

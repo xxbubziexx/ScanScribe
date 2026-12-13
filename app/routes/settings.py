@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import yaml
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -50,8 +50,9 @@ from ..services.metadata_engine import (
     save_metadata_config,
     test_metadata_payload,
 )
+from ..services.retention import prune_empty_dirs, release_purge_lock, try_acquire_purge_lock
 from ..services.task_manager import task_manager
-from ..utils.audio_paths import is_saved, normalize_stored
+from ..utils.audio_paths import NOT_SAVED, is_saved, normalize_stored, resolve_audio_file
 from .auth import get_current_active_user, get_current_admin_user
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -257,11 +258,12 @@ async def get_audio_storage_stats(
         raise HTTPException(status_code=500, detail=f"Failed to get stats: {str(e)}")
 
 
-def _purge_disk_files(audio_dir: Path) -> Tuple[int, int, List[str]]:
+def _purge_disk_files(audio_dir: Path) -> Tuple[int, int, List[str], Set[Path], int]:
     deleted_count = 0
     deleted_size = 0
-    errors = []
-    
+    errors: List[str] = []
+    failed_paths: Set[Path] = set()
+
     if audio_dir.exists():
         for file_path in audio_dir.rglob("*"):
             if file_path.is_file():
@@ -270,49 +272,82 @@ def _purge_disk_files(audio_dir: Path) -> Tuple[int, int, List[str]]:
                     file_path.unlink()
                     deleted_count += 1
                     deleted_size += size
+                except FileNotFoundError:
+                    continue
                 except Exception as e:
+                    failed_paths.add(file_path.resolve())
                     errors.append(f"{file_path.name}: {str(e)}")
-    return deleted_count, deleted_size, errors
+
+    empty_dirs_removed = prune_empty_dirs(audio_dir)
+    return deleted_count, deleted_size, errors, failed_paths, empty_dirs_removed
 
 
 @router.post("/audio-storage/purge")
 async def purge_audio_storage(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
     db: Session = Depends(get_logs_db)
 ):
     """Purge all saved audio files."""
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Admin access required")
-    
+    if not try_acquire_purge_lock():
+        raise HTTPException(status_code=409, detail="Another purge is already in progress")
+
     settings = get_settings()
     audio_dir = settings.output_dir
-    
+
     try:
-        deleted_count, deleted_size, errors = await asyncio.to_thread(_purge_disk_files, audio_dir)
-        
-        # Update database entries to "file not saved" in worker threadpool
+        (
+            deleted_count,
+            deleted_size,
+            errors,
+            failed_paths,
+            empty_dirs_removed,
+        ) = await asyncio.to_thread(_purge_disk_files, audio_dir)
+
+        # Only blank audio_path on rows whose file was actually unlinked (or already gone)
         def _update_db():
-            updated = db.query(LogEntry).filter(
-                LogEntry.audio_path != "file not saved"
-            ).update({"audio_path": "file not saved"})
+            if not failed_paths:
+                updated = (
+                    db.query(LogEntry)
+                    .filter(LogEntry.audio_path != NOT_SAVED)
+                    .update({"audio_path": NOT_SAVED}, synchronize_session=False)
+                )
+            else:
+                updated = 0
+                for row in db.query(LogEntry).filter(LogEntry.audio_path != NOT_SAVED).all():
+                    resolved = resolve_audio_file(row.audio_path, audio_dir)
+                    if resolved is not None and resolved.resolve() in failed_paths:
+                        continue
+                    row.audio_path = NOT_SAVED
+                    updated += 1
             db.commit()
             return updated
 
         updated = await asyncio.to_thread(_update_db)
-        
-        logger.info(f"Purged {deleted_count} audio files ({deleted_size / (1024*1024):.2f} MB)")
-        
+
+        logger.info(
+            "Purged %d audio files (%.2f MB), pruned %d empty dirs, failed=%d",
+            deleted_count,
+            deleted_size / (1024 * 1024),
+            empty_dirs_removed,
+            len(failed_paths),
+        )
+
         return {
             "success": True,
             "deleted_files": deleted_count,
             "deleted_size_mb": round(deleted_size / (1024 * 1024), 2),
             "database_updated": updated,
-            "errors": errors
+            "empty_dirs_removed": empty_dirs_removed,
+            "errors": errors,
         }
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error purging audio storage: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to purge: {str(e)}")
+    finally:
+        release_purge_lock()
 
 
 def _build_audio_zip_metadata_index(

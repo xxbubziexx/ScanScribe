@@ -19,6 +19,7 @@ import { LogExpandedRow } from './components/LogExpandedRow'
 import { MobileLogCard } from './components/MobileLogCard'
 import { ColResizeHandle, useResizableColumns } from '@/pages/DataExplorer/hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '@/pages/DataExplorer/components/WorkbenchRefreshControl'
+import { RadioLoader } from '@/components/ui/RadioLoader'
 
 const DEFAULT_COL_WIDTHS = {
   time: 155,
@@ -495,7 +496,7 @@ export function DatabasePage() {
           </p>
         )}
 
-        {query.isLoading && <p className="p-5 text-xs text-gray-500">Loading transmissions…</p>}
+        {query.isLoading && (<div className="p-8 flex justify-center"><RadioLoader label="Loading transmissions" size={88} /></div>)}
 
         {!query.isLoading && !query.isError && rows.length === 0 && (
           <p className="ss-empty m-4 not-italic">No log entries for these filters.</p>

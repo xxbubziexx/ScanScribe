@@ -1,7 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
+import { Icon } from '@/components/ui/Icon'
 import { RangeCalendar } from '@/components/ui/RangeCalendar'
 import { localZoneAbbr } from '@/components/ui/timeRange'
+import { useIsMobile } from '@/hooks/useAdminCapability'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -66,7 +69,9 @@ export function DatabaseDateSinglePicker({
   'aria-label': ariaLabel = 'Select date',
 }: DatabaseDateSinglePickerProps) {
   const uid = useId()
+  const isMobile = useIsMobile(768)
   const [open, setOpen] = useState(false)
+  const [desktopAlign, setDesktopAlign] = useState<'left' | 'right'>('right')
   const popRef = useRef<HTMLDivElement>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const zone = useMemo(() => localZoneAbbr(), [])
@@ -92,6 +97,15 @@ export function DatabaseDateSinglePicker({
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
+
+  useEffect(() => {
+    if (!open || !isMobile) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [open, isMobile])
 
   const handlePick = (day: Date) => {
     const ymd = toYmd(day)
@@ -127,48 +141,121 @@ export function DatabaseDateSinglePicker({
         aria-haspopup="dialog"
         onClick={() => {
           if (disabled) return
+          if (!open && !isMobile && btnRef.current) {
+            const rect = btnRef.current.getBoundingClientRect()
+            if (rect.right < 300 && window.innerWidth - rect.left >= 300) {
+              setDesktopAlign('left')
+            } else {
+              setDesktopAlign('right')
+            }
+          }
           setOpen((prev) => !prev)
         }}
-        className="flex items-center gap-2 rounded-md border border-[#2b2f42] bg-[#11131c] px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-indigo-500/60 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+        className="flex items-center gap-2 rounded-md border border-[#2b2f42] bg-[#11131c] px-3 py-2 md:py-1.5 text-xs text-gray-200 transition-colors hover:border-indigo-500/60 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
       >
         <span className="font-medium truncate">{formatButtonLabel(value)}</span>
         <span className="text-gray-500">({zone})</span>
         <CalendarIcon className="h-3.5 w-3.5 text-gray-400" />
       </button>
 
-      {/* Popover */}
-      {open && (
-        <div
-          ref={popRef}
-          role="dialog"
-          aria-label={ariaLabel}
-          className="absolute left-0 sm:left-auto right-auto sm:right-0 z-50 mt-2 overflow-hidden rounded-xl border border-[#2b2f42] bg-[#141722] p-1 shadow-2xl shadow-black/60"
-        >
-          <RangeCalendar
-            mode="single"
-            selected={selectedDate}
-            maxDate={new Date()}
-            activeDateStrings={activeSet}
-            restrictToActive={restrictToActive}
-            onPick={handlePick}
-          />
-
-          {/* Footer with Today Shortcut & DB Legend */}
-          <div className="flex items-center justify-between border-t border-[#222533] px-3 py-2 text-xs text-gray-400">
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0" aria-hidden />
-              <span>Transmissions recorded</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleSelectToday}
-              className="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
+      {/* Popover / Mobile Bottom Sheet */}
+      {open &&
+        (isMobile ? (
+          createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 backdrop-blur-xs"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setOpen(false)
+              }}
             >
-              Today
-            </button>
+              <div
+                ref={popRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={ariaLabel}
+                className="w-full max-w-md max-h-[88dvh] flex flex-col overflow-hidden rounded-t-xl border-t border-x border-[#2b2f42] bg-[#141722] shadow-2xl shadow-black/80"
+              >
+                <div className="flex shrink-0 items-center justify-between border-b border-[#222533] px-4 py-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-100">
+                    <span>Select date</span>
+                    <span className="text-xs font-normal text-gray-500">({zone})</span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close date picker"
+                    onClick={() => setOpen(false)}
+                    className="flex h-9 w-9 items-center justify-center rounded-md text-gray-400 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <div className="px-1">
+                    <RangeCalendar
+                      mode="single"
+                      selected={selectedDate}
+                      maxDate={new Date()}
+                      activeDateStrings={activeSet}
+                      restrictToActive={restrictToActive}
+                      onPick={handlePick}
+                    />
+                  </div>
+
+                  {/* Footer with Today Shortcut & DB Legend */}
+                  <div className="flex items-center justify-between border-t border-[#222533] px-4 py-3 text-xs text-gray-400">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0"
+                        aria-hidden
+                      />
+                      <span>Transmissions recorded</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSelectToday}
+                      className="min-h-9 rounded-md px-3 text-indigo-400 hover:bg-white/5 hover:text-indigo-300 font-medium cursor-pointer"
+                    >
+                      Today
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        ) : (
+          <div
+            ref={popRef}
+            role="dialog"
+            aria-label={ariaLabel}
+            className={`absolute ${desktopAlign === 'left' ? 'left-0' : 'right-0'} z-50 mt-2 overflow-hidden rounded-xl border border-[#2b2f42] bg-[#141722] p-1 shadow-2xl shadow-black/60`}
+          >
+            <RangeCalendar
+              mode="single"
+              selected={selectedDate}
+              maxDate={new Date()}
+              activeDateStrings={activeSet}
+              restrictToActive={restrictToActive}
+              onPick={handlePick}
+            />
+
+            {/* Footer with Today Shortcut & DB Legend */}
+            <div className="flex items-center justify-between border-t border-[#222533] px-3 py-2 text-xs text-gray-400">
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0" aria-hidden />
+                <span>Transmissions recorded</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleSelectToday}
+                className="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
+              >
+                Today
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        ))}
     </div>
   )
 }

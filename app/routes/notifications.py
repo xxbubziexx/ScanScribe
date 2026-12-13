@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.user import User
 from ..schemas.notifications import (
+    DismissAllNotificationsResponse,
     DismissNotificationResponse,
+    NotificationSettingsConfig,
     NotificationsResponse,
 )
 from ..services.update_notifier import notifier_service
@@ -26,7 +28,44 @@ def get_notifications(
     db: Session = Depends(get_db),
 ) -> NotificationsResponse:
     """Return active and dismissed notifications for the authenticated user."""
-    return notifier_service.build_response(db, current_user.id)
+    return notifier_service.build_response(
+        db,
+        current_user.id,
+        is_admin=bool(current_user.is_admin),
+    )
+
+
+@router.post("/dismiss-all", response_model=DismissAllNotificationsResponse)
+def dismiss_all_notifications(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> DismissAllNotificationsResponse:
+    """Persist dismissal of all currently active notifications for the user."""
+    count = notifier_service.dismiss_all(
+        db,
+        current_user.id,
+        is_admin=bool(current_user.is_admin),
+    )
+    return DismissAllNotificationsResponse(dismissed_count=count)
+
+
+@router.get("/config", response_model=NotificationSettingsConfig)
+def get_notification_config(
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> NotificationSettingsConfig:
+    """Return Notification Center rules and bell behavior configuration (admin only)."""
+    return notifier_service.get_config(db)
+
+
+@router.put("/config", response_model=NotificationSettingsConfig)
+def update_notification_config(
+    payload: NotificationSettingsConfig,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> NotificationSettingsConfig:
+    """Save Notification Center rules and bell behavior configuration (admin only)."""
+    return notifier_service.save_config(db, payload)
 
 
 @router.post("/{notification_id}/dismiss", response_model=DismissNotificationResponse)
@@ -52,4 +91,8 @@ async def check_updates_now(
 ) -> NotificationsResponse:
     """Force a fresh GitHub Releases check (admin only)."""
     await notifier_service.check_github_release(force=True)
-    return notifier_service.build_response(db, current_user.id)
+    return notifier_service.build_response(
+        db,
+        current_user.id,
+        is_admin=bool(current_user.is_admin),
+    )

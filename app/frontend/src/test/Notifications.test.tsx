@@ -178,4 +178,101 @@ describe('First-startup GitHub update notification system', () => {
       screen.queryByRole('status', { name: /update available notification/i }),
     ).not.toBeInTheDocument()
   })
+
+  it('escalates bell badge severity, filters by severity, and renders CriticalAlertBanner', async () => {
+    const multiSeverity: NotificationsResponse = {
+      notifications: [
+        {
+          id: 'health:disk_critical',
+          category: 'warning',
+          severity: 'critical',
+          rule_id: 'disk_critical',
+          stateful: true,
+          admin_only: true,
+          title: 'Disk Space Below 2.0 GB Free',
+          message: 'Audio storage has 1.1 GB remaining.',
+          action_label: 'Open Storage Settings',
+          action_url: '/settings?tab=storage',
+          dismissible: true,
+          dismissed: false,
+          created_at: '2026-12-13T11:00:00Z',
+        },
+        {
+          id: 'health:openrouter_limit',
+          category: 'warning',
+          severity: 'warning',
+          rule_id: 'openrouter_limit',
+          stateful: true,
+          admin_only: true,
+          title: 'OpenRouter Rate Limit Active',
+          message: 'LLM incident grouping paused until 00:00 UTC.',
+          dismissible: true,
+          dismissed: false,
+          created_at: '2026-12-13T10:30:00Z',
+        },
+        ...UPDATE_RESPONSE.notifications,
+      ],
+      all_notifications: [
+        {
+          id: 'health:disk_critical',
+          category: 'warning',
+          severity: 'critical',
+          rule_id: 'disk_critical',
+          stateful: true,
+          admin_only: true,
+          title: 'Disk Space Below 2.0 GB Free',
+          message: 'Audio storage has 1.1 GB remaining.',
+          action_label: 'Open Storage Settings',
+          action_url: '/settings?tab=storage',
+          dismissible: true,
+          dismissed: false,
+          created_at: '2026-12-13T11:00:00Z',
+        },
+        {
+          id: 'health:openrouter_limit',
+          category: 'warning',
+          severity: 'warning',
+          rule_id: 'openrouter_limit',
+          stateful: true,
+          admin_only: true,
+          title: 'OpenRouter Rate Limit Active',
+          message: 'LLM incident grouping paused until 00:00 UTC.',
+          dismissible: true,
+          dismissed: false,
+          created_at: '2026-12-13T10:30:00Z',
+        },
+        ...UPDATE_RESPONSE.notifications,
+      ],
+      unread_count: 3,
+      update_status: UPDATE_RESPONSE.update_status,
+      settings: {
+        pin_critical_banner: true,
+        auto_resolve_health: true,
+        admin_only_ops_alerts: true,
+        rules: {},
+      },
+    }
+
+    vi.spyOn(NotificationsApi, 'fetchNotifications').mockResolvedValue(multiSeverity)
+
+    renderAppLayout()
+
+    const banner = await screen.findByRole('alert', { name: /critical system notification/i })
+    expect(banner).toHaveTextContent('Disk Space Below 2.0 GB Free')
+
+    const badge = screen.getByTestId('notification-bell-badge')
+    expect(badge).toHaveAttribute('data-severity', 'critical')
+    expect(badge).toHaveTextContent('3')
+
+    const bell = screen.getByRole('button', { name: /notifications \(3 unread\)/i })
+    fireEvent.click(bell)
+
+    const dialog = screen.getByRole('dialog', { name: /^notifications$/i })
+    expect(dialog).toHaveTextContent('Disk Space Below 2.0 GB Free')
+    expect(dialog).toHaveTextContent('OpenRouter Rate Limit Active')
+
+    fireEvent.click(screen.getByRole('button', { name: /^warning \(1\)$/i }))
+    expect(dialog).toHaveTextContent('OpenRouter Rate Limit Active')
+    expect(dialog).not.toHaveTextContent('Disk Space Below 2.0 GB Free')
+  })
 })

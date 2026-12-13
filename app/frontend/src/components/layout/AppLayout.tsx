@@ -3,8 +3,10 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { NotificationsProvider } from '@/context/NotificationsContext'
 import { onboardingApi } from '@/lib/onboarding'
+import { CriticalAlertBanner } from './CriticalAlertBanner'
 import { StartupUpdateAlert } from './StartupUpdateAlert'
 import { TopNav } from './TopNav'
+import { RadioLoader } from '@/components/ui/RadioLoader'
 
 export function AppLayout() {
   const { token, user, isLoading } = useAuth()
@@ -37,7 +39,7 @@ export function AppLayout() {
   if (isLoading) {
     return (
       <div className="ss-splash">
-        <span className="ss-splash-text">Loading…</span>
+        <RadioLoader />
       </div>
     )
   }
@@ -52,6 +54,7 @@ export function AppLayout() {
     <NotificationsProvider>
       <div className="ss-app">
         <TopNav />
+        <CriticalAlertBanner />
         <StartupUpdateAlert />
         <main className={`ss-app-main ${isFullBleed ? 'ss-app-main--fullbleed' : ''}`}>
           <Outlet />

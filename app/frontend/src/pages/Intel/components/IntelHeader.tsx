@@ -1,3 +1,5 @@
+import { Icon } from '@/components/ui/Icon'
+
 interface IntelHeaderProps {
   title: string
   threadCount: number
@@ -172,7 +174,7 @@ export function IntelHeader({
             title="Toggle Original Radio Transmission Audio Deck"
             aria-label="Toggle Original Radio Transmission Audio Deck"
           >
-            <span className="text-sm">📻</span>
+            <Icon name="radio" className="text-sm" />
             <span>Audio Deck</span>
             {audioCount > 0 ? (
               <span

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { OdometerValue } from '@/components/ui/OdometerValue'
 import type { PipelineEvent } from '@/pages/Events/IncidentsPage'
 import type { InsightsSummary } from '@/types/insights'
+import { Icon } from '@/components/ui/Icon'
 
 interface CommandCenterTelemetryProps {
   events: PipelineEvent[]
@@ -36,7 +37,7 @@ export function CommandCenterTelemetry({
       >
         <div className="flex items-center gap-3 sm:gap-6 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-sm">📈</span>
+            <Icon name="trend" className="text-sm" />
             <span className="text-xs font-bold uppercase tracking-wider text-gray-200 hidden sm:inline">
               Live Telemetry & Insights
             </span>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { auth } from '@/lib/api'
-import type { UserResponse } from '@/types/api'
+import { ApiError, type UserResponse } from '@/types/api'
 
 interface AuthState {
   user: UserResponse | null
@@ -36,10 +36,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     auth
       .me()
       .then((user) => setState({ user, token: storedToken, isLoading: false }))
-      .catch(() => {
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('username')
-        setState({ user: null, token: null, isLoading: false })
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
+          localStorage.removeItem('access_token')
+          localStorage.removeItem('username')
+          setState({ user: null, token: null, isLoading: false })
+          return
+        }
+        setState((s) => ({ ...s, isLoading: false }))
       })
   }, [])
 

@@ -1,10 +1,25 @@
 export type NotificationCategory = 'update' | 'system' | 'warning' | 'info'
 export type NotificationSeverity = 'info' | 'warning' | 'critical'
 
+export interface NotificationRuleSettings {
+  enabled: boolean
+  threshold?: number | null
+}
+
+export interface NotificationSettingsConfig {
+  pin_critical_banner: boolean
+  auto_resolve_health: boolean
+  admin_only_ops_alerts: boolean
+  rules: Record<string, NotificationRuleSettings>
+}
+
 export interface SystemNotification {
   id: string
   category: NotificationCategory
   severity: NotificationSeverity
+  rule_id?: string | null
+  stateful?: boolean
+  admin_only?: boolean
   title: string
   message: string
   action_label?: string | null
@@ -38,9 +53,14 @@ export interface NotificationsResponse {
   all_notifications: SystemNotification[]
   unread_count: number
   update_status: UpdateCheckStatus
+  settings?: NotificationSettingsConfig | null
 }
 
 export interface DismissNotificationResponse {
   notification_id: string
   dismissed: boolean
+}
+
+export interface DismissAllNotificationsResponse {
+  dismissed_count: number
 }

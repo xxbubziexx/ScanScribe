@@ -8,6 +8,7 @@ import {
   typeDisplayFor,
 } from '../utils/incidentFormatters'
 import { EditableTranscript } from './EditableTranscript'
+import { Icon } from '@/components/ui/Icon'
 
 export function EventDetailContent({
   selected,
@@ -174,7 +175,7 @@ export function EventDetailContent({
                     disabled={summarizeMutation.isPending}
                     title="Generate or update the summary using the router LLM based on all attached transcripts"
                   >
-                    <span>🔄</span>{' '}
+                    <Icon name="refresh" />{' '}
                     {summarizeMutation.isPending
                       ? 'Generating…'
                       : selected.summary

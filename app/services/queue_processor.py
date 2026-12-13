@@ -175,6 +175,10 @@ class QueueProcessor:
         self._seen_sizes: Dict[str, int] = {}
         # Bounded retry bookkeeping for failed files (see _handle_failed_file)
         self._attempts: Dict[str, int] = {}
+        # Health telemetry for Notification Center
+        self.consecutive_failures: int = 0
+        self.last_failure_error: Optional[str] = None
+        self.model_load_error: Optional[str] = None
         
         # Ensure directories exist
         self.queue_dir.mkdir(parents=True, exist_ok=True)
@@ -205,8 +209,10 @@ class QueueProcessor:
             success = await asyncio.to_thread(self.engine.load_model)
             if not success:
                 logger.error("❌ Failed to load model, queue processor cannot start")
+                self.model_load_error = "Whisper model failed to load during startup."
                 self.running = False
                 return
+        self.model_load_error = None
         
         # Start processing loop
         from .task_manager import task_manager
@@ -419,6 +425,8 @@ class QueueProcessor:
             
             if not result:
                 logger.error(f"❌ Transcription failed for {filename}")
+                self.consecutive_failures += 1
+                self.last_failure_error = f"Transcription returned empty for {filename}"
                 file_handled = True
                 await self._handle_failed_file(audio_path, filename)
                 return
@@ -490,6 +498,8 @@ class QueueProcessor:
             
             db.add(log_entry)
             db.commit()
+            self.consecutive_failures = 0
+            self.last_failure_error = None
             
             logger.info(f"✅ Saved to database (ID: {log_entry.id})")
 
@@ -537,6 +547,8 @@ class QueueProcessor:
             
         except Exception as e:
             logger.error(f"❌ Processing failed for {filename}: {e}")
+            self.consecutive_failures += 1
+            self.last_failure_error = str(e)[:200]
             # CUDA reports OOM asynchronously, so it can surface here at the
             # await on the worker thread rather than inside the engine. Reclaim
             # the allocator here too, otherwise the reservation persists and

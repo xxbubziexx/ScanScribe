@@ -89,6 +89,8 @@ class WatcherService:
         self.observer: Optional[Observer] = None
         self._running = False
         self._paused = False
+        self._ever_started = False
+        self._intentionally_stopped = False
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         
         # Get extensions from watchdog_client config
@@ -135,6 +137,8 @@ class WatcherService:
             self.observer.start()
             self._running = True
             self._paused = False
+            self._ever_started = True
+            self._intentionally_stopped = False
             self.stats['start_time'] = time.time()
             
             await websocket_manager.send_log(
@@ -163,6 +167,7 @@ class WatcherService:
         try:
             self._running = False
             self._paused = False
+            self._intentionally_stopped = True
             
             if self.observer:
                 self.observer.stop()

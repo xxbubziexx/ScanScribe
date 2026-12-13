@@ -11,29 +11,36 @@ from pydantic import BaseModel
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+import yaml
 
-from ..config import get_settings
+from ..config import get_settings, reload_settings
 from ..database import get_logs_db
 from ..models.event import EntityObservation, Event, Monitor, SpanStore, SystemSetting
 from ..models.log_entry import LogEntry
 from ..models.user import User
 from ..schemas.maintenance import (
     DailyVolumePoint,
+    DatabaseOptimizeRequest,
+    DatabaseOptimizeResponse,
     DatabaseOverviewResponse,
     DatabaseStatsResponse,
     EntityLabelStat,
     NerOverviewStats,
+    PurgeRequest,
     PurgeResponse,
     RedactSsnResponse,
     RetentionConfigResponse,
     StorageHealthStats,
+    StoragePolicyUpdateRequest,
     TableInventoryItem,
     TalkgroupVolumeItem,
 )
+from ..schemas.notifications import SystemNotification
 from ..services.events_worker import is_events_pipeline_active
 from ..services.ner_service import _resolve_ner_device, get_model_metadata, is_loaded as is_ner_loaded
 from ..services.redaction_service import scrub_database_ssn
-from ..services.retention import run_retention
+from ..services.retention import release_purge_lock, run_retention, try_acquire_purge_lock
+from ..services.update_notifier import notifier_service
 from ..utils.audio_paths import NOT_SAVED
 from .auth import get_current_active_user, get_current_admin_user
 
@@ -46,17 +53,136 @@ settings = get_settings()
 def get_retention_config(
     current_user: User = Depends(get_current_active_user)
 ) -> RetentionConfigResponse:
-    """Return retention_days and cleanup_hour from config for manual cleanup UI."""
+    """Return retention_days, cleanup_hour, and audio save policy from config."""
     s = get_settings()
     return RetentionConfigResponse(
         retention_days=s.config.storage.retention_days,
         cleanup_hour=s.config.storage.cleanup_hour,
+        save_audio_for_playback=bool(s.config.storage.save_audio_for_playback),
     )
 
 
-class PurgeRequest(BaseModel):
-    """Request to purge old data."""
-    retention_days: int
+@router.put("/retention-config", response_model=RetentionConfigResponse)
+def update_retention_config(
+    request: StoragePolicyUpdateRequest,
+    current_user: User = Depends(get_current_admin_user),
+) -> RetentionConfigResponse:
+    """Persist storage retention settings into config.yml and reload settings (admin only)."""
+    s = get_settings()
+    config_path = Path(s.config_path)
+    cfg_dict: dict = {}
+
+    if config_path.is_file():
+        try:
+            loaded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, OSError) as exc:
+            logger.exception("Failed reading config.yml at %s: %s", config_path, exc)
+            raise HTTPException(status_code=500, detail=f"Failed reading config.yml: {exc}") from exc
+        if isinstance(loaded, dict):
+            cfg_dict = loaded
+
+    storage_section = cfg_dict.get("storage")
+    if not isinstance(storage_section, dict):
+        storage_section = {}
+        cfg_dict["storage"] = storage_section
+
+    storage_section["save_audio_for_playback"] = bool(request.save_audio_for_playback)
+    storage_section["retention_days"] = int(request.retention_days)
+    storage_section["cleanup_hour"] = int(request.cleanup_hour)
+
+    try:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(config_path, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(cfg_dict, fh, default_flow_style=False, sort_keys=False)
+    except OSError as exc:
+        logger.exception("Failed writing config.yml at %s: %s", config_path, exc)
+        raise HTTPException(status_code=500, detail=f"Failed writing config.yml: {exc}") from exc
+
+    reloaded = reload_settings()
+    logger.info(
+        "Storage policy updated by %s: save_audio=%s retention_days=%d cleanup_hour=%d",
+        current_user.username,
+        reloaded.config.storage.save_audio_for_playback,
+        reloaded.config.storage.retention_days,
+        reloaded.config.storage.cleanup_hour,
+    )
+    return RetentionConfigResponse(
+        retention_days=reloaded.config.storage.retention_days,
+        cleanup_hour=reloaded.config.storage.cleanup_hour,
+        save_audio_for_playback=bool(reloaded.config.storage.save_audio_for_playback),
+    )
+
+
+@router.post("/optimize-db", response_model=DatabaseOptimizeResponse)
+def optimize_database(
+    request: DatabaseOptimizeRequest = DatabaseOptimizeRequest(),
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_logs_db),
+) -> DatabaseOptimizeResponse:
+    """Checkpoint WAL and/or compact SQLite database pages via VACUUM (admin only)."""
+    if not try_acquire_purge_lock():
+        raise HTTPException(status_code=409, detail="Another maintenance or purge operation is already in progress")
+
+    s = get_settings()
+    db_file = Path(s.db_path)
+    wal_file = Path(f"{s.db_path}-wal")
+    db_bytes_before = _safe_file_size(db_file)
+    wal_bytes_before = _safe_file_size(wal_file)
+
+    checkpointed = False
+    vacuumed = False
+    try:
+        target_engine = db.get_bind()
+        db.commit()
+        with target_engine.connect() as conn:
+            conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+            conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+            checkpointed = True
+            if request.mode in ("optimize", "vacuum"):
+                conn.execute(text("VACUUM"))
+                vacuumed = True
+    except SQLAlchemyError as exc:
+        logger.exception("Database optimization (%s) failed: %s", request.mode, exc)
+        raise HTTPException(status_code=500, detail=f"Database optimization failed: {exc}") from exc
+    finally:
+        release_purge_lock()
+
+    db_bytes_after = _safe_file_size(db_file)
+    wal_bytes_after = _safe_file_size(wal_file)
+    bytes_reclaimed = max(0, (db_bytes_before + wal_bytes_before) - (db_bytes_after + wal_bytes_after))
+
+    if request.mode == "checkpoint":
+        msg = (
+            f"WAL checkpoint complete — flushed {wal_bytes_before / 1e6:.1f} MB WAL buffer"
+            if wal_bytes_before > 0
+            else "WAL checkpoint complete"
+        )
+    elif request.mode == "vacuum":
+        msg = f"SQLite VACUUM complete — reclaimed {bytes_reclaimed / 1e6:.1f} MB"
+    else:
+        msg = f"Database optimized — reclaimed {bytes_reclaimed / 1e6:.1f} MB"
+
+    logger.info(
+        "Database %s by %s: db_before=%d db_after=%d wal_before=%d wal_after=%d reclaimed=%d",
+        request.mode,
+        current_user.username,
+        db_bytes_before,
+        db_bytes_after,
+        wal_bytes_before,
+        wal_bytes_after,
+        bytes_reclaimed,
+    )
+    return DatabaseOptimizeResponse(
+        mode=request.mode,
+        message=msg,
+        db_bytes_before=db_bytes_before,
+        db_bytes_after=db_bytes_after,
+        wal_bytes_before=wal_bytes_before,
+        wal_bytes_after=wal_bytes_after,
+        bytes_reclaimed=bytes_reclaimed,
+        checkpointed=checkpointed,
+        vacuumed=vacuumed,
+    )
 
 
 @router.get("/stats", response_model=DatabaseStatsResponse)
@@ -395,7 +521,7 @@ def get_database_overview(
 @router.post("/purge", response_model=PurgeResponse)
 def purge_old_data(
     request: PurgeRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
     db: Session = Depends(get_logs_db)
 ) -> PurgeResponse:
     """Purge data older than retention period. Runs in threadpool to avoid event loop stalling."""
@@ -404,40 +530,108 @@ def purge_old_data(
             message="Retention set to never delete",
             deleted_count=0,
             audio_files_deleted=0,
-            cutoff_date=None
+            cutoff_date=None,
+            dry_run=request.dry_run,
         )
-    
-    # Delegate to the date-driven retention service. The old implementation walked ORM
-    # rows, deleted the row even when the file could not be removed (creating orphans no
-    # later run can see), let the FK SET NULL rules blank dependents instead of removing
-    # them, and reported counters derived from row count only.
-    report = run_retention(request.retention_days, dry_run=False, session=db)
 
+    if not try_acquire_purge_lock():
+        raise HTTPException(status_code=409, detail="Another purge is already in progress")
+
+    try:
+        report = run_retention(
+            request.retention_days,
+            dry_run=request.dry_run,
+            vacuum=request.vacuum,
+            session=db,
+        )
+    finally:
+        release_purge_lock()
+
+    verb = "Would purge" if report.dry_run else "Purged"
+    log_verb = "retention dry-run" if report.dry_run else "retention purge"
     logger.info(
-        "retention purge by %s: transmissions=%d audio=%d (%.1f MB) orphans=%d "
-        "span_store=%d observations=%d links=%d events=%d summaries=%d cutoff=%s",
+        "%s by %s: transmissions=%d audio=%d (%.1f MB) failed=%d orphans=%d "
+        "span_store=%d observations=%d links=%d events=%d summaries=%d debug=%d "
+        "empty_dirs=%d vacuumed=%s cutoff=%s",
+        log_verb,
         current_user.username,
         report.log_entries,
         report.audio_files_deleted,
         report.audio_bytes_freed / 1e6,
+        report.audio_files_failed,
         report.orphan_files_deleted,
         report.span_store,
         report.entity_observations,
         report.event_links,
         report.events,
         report.hour_summaries,
+        report.pipeline_debug_logs,
+        report.empty_dirs_removed,
+        report.vacuumed,
         report.cutoff_date,
     )
 
+    if not report.dry_run:
+        has_failures = report.audio_files_failed > 0
+        notifier_service.register_notification(
+            SystemNotification(
+                id=f"retention-summary-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+                category="warning" if has_failures else "info",
+                severity="warning" if has_failures else "info",
+                rule_id="retention_summary",
+                stateful=False,
+                admin_only=True,
+                title=(
+                    f"Retention Purge Completed With {report.audio_files_failed} Audio Errors"
+                    if has_failures
+                    else "Retention Cleanup Completed"
+                ),
+                message=(
+                    f"Removed {report.log_entries} transmissions and freed "
+                    f"{(report.audio_bytes_freed + report.orphan_bytes_freed) / 1e6:.1f} MB on disk."
+                    + (
+                        f" {report.audio_files_failed} locked audio files could not be unlinked."
+                        if has_failures
+                        else ""
+                    )
+                ),
+                action_label="Open Storage Settings",
+                action_url="/settings?tab=storage",
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+
     return PurgeResponse(
         message=(
-            f"Purged {report.log_entries} transmissions, {report.events} events and "
-            f"{report.hour_summaries} hour summaries older than "
-            f"{request.retention_days} days (cutoff {report.cutoff_date})"
+            f"{verb} {report.log_entries} transmissions, {report.events} events, "
+            f"{report.span_store} spans, {report.entity_observations} observations, "
+            f"{report.hour_summaries} hour summaries and {report.pipeline_debug_logs} debug logs "
+            f"older than {request.retention_days} days (cutoff {report.cutoff_date})"
         ),
-        deleted_count=report.log_entries + report.events + report.hour_summaries,
+        deleted_count=(
+            report.log_entries
+            + report.events
+            + report.hour_summaries
+            + report.pipeline_debug_logs
+        ),
         audio_files_deleted=report.audio_files_deleted + report.orphan_files_deleted,
         cutoff_date=report.cutoff_date,
+        dry_run=report.dry_run,
+        log_entries=report.log_entries,
+        span_store=report.span_store,
+        entity_observations=report.entity_observations,
+        event_links=report.event_links,
+        events=report.events,
+        events_skipped_open=report.events_skipped_open,
+        hour_summaries=report.hour_summaries,
+        pipeline_debug_logs=report.pipeline_debug_logs,
+        audio_bytes_freed=report.audio_bytes_freed,
+        audio_files_missing=report.audio_files_missing,
+        audio_files_failed=report.audio_files_failed,
+        orphan_files_deleted=report.orphan_files_deleted,
+        orphan_bytes_freed=report.orphan_bytes_freed,
+        empty_dirs_removed=report.empty_dirs_removed,
+        vacuumed=report.vacuumed,
     )
 
 

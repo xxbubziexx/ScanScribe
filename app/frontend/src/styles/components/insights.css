@@ -16,7 +16,7 @@
   }
 
   .ss-glass-panel {
-    @apply mb-4 rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur-sm sm:p-4;
+    @apply mb-4 min-w-0 max-w-full rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur-sm sm:p-4;
   }
 
   .ss-glass-panel:has([data-popover-open="true"]) {
@@ -153,7 +153,7 @@
   }
 
   .ss-highlight {
-    @apply rounded bg-yellow-500/30 px-0.5 text-yellow-200;
+    @apply rounded bg-amber-400/25 px-1 py-0.5 font-medium text-amber-200 ring-1 ring-amber-400/35;
   }
 
   .ss-attached-badge {

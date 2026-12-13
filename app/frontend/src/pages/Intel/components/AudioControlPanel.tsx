@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TransmissionLookup } from '@/types/chat'
+import { Icon } from '@/components/ui/Icon'
 
 interface AudioControlPanelProps {
   transmissions: TransmissionLookup[]
@@ -341,7 +342,7 @@ export function AudioControlPanel({
               {/* Error Notification Banner */}
               {playbackError && (
                 <div className="px-3 py-2 rounded-lg bg-amber-950/60 border border-amber-600/40 text-amber-300 text-xs flex items-center gap-2">
-                  <span className="shrink-0 text-sm">⚠️</span>
+                  <Icon name="warning" className="shrink-0 text-sm" />
                   <span>{playbackError}</span>
                 </div>
               )}
@@ -460,7 +461,7 @@ export function AudioControlPanel({
                   </button>
                   {scopedPlaylist && onClearScope && (
                     <span className="text-[10px] font-mono text-amber-300 bg-amber-950/70 border border-amber-600/40 px-2 py-0.5 rounded-md flex items-center gap-1">
-                      <span>⚡</span>
+                      <Icon name="bolt" />
                       <span>Scoped</span>
                     </span>
                   )}
@@ -475,7 +476,7 @@ export function AudioControlPanel({
                     title={isMuted ? 'Unmute' : 'Mute'}
                     aria-label={isMuted ? 'Unmute' : 'Mute'}
                   >
-                    {isMuted || volume === 0 ? '🔇' : '🔊'}
+                    <Icon name={isMuted || volume === 0 ? 'volumeOff' : 'volume'} size={18} />
                   </button>
                   <input
                     type="range"
@@ -498,7 +499,7 @@ export function AudioControlPanel({
             </>
           ) : (
             <div className="py-6 text-center text-xs text-gray-400 space-y-1.5">
-              <div className="text-2xl">📻</div>
+              <div className="text-2xl"><Icon name="radio" size={28} /></div>
               <div className="font-semibold text-gray-200">No Transmission Selected</div>
               <div className="text-[11px] text-gray-500 max-w-xs mx-auto">
                 Select any transmission below or click a [TX #...] badge to listen.

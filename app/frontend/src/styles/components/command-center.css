@@ -1,4 +1,4 @@
-/* Command Center & Leaflet Styles */
+﻿/* Command Center & Leaflet Styles */
 @layer components {
   .ss-command-center {
     @apply flex flex-col h-[calc(100dvh-3.5rem)] w-full overflow-hidden text-gray-100;
@@ -123,7 +123,7 @@
   background: rgba(17, 24, 39, 0.96) !important;
   color: #f3f4f6 !important;
   border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 0.875rem !important;
+  border-radius: 4px !important;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.6) !important;
   backdrop-filter: blur(12px) !important;
   padding: 0 !important;

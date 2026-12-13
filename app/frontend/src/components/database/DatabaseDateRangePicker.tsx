@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
+import { Icon } from '@/components/ui/Icon'
 import { RangeCalendar } from '@/components/ui/RangeCalendar'
 import { localZoneAbbr } from '@/components/ui/timeRange'
+import { useIsMobile } from '@/hooks/useAdminCapability'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -127,7 +130,9 @@ export function DatabaseDateRangePicker({
   disabled = false,
 }: DatabaseDateRangePickerProps) {
   const uid = useId()
+  const isMobile = useIsMobile(768)
   const [open, setOpen] = useState(false)
+  const [desktopAlign, setDesktopAlign] = useState<'left' | 'right'>('right')
   const popRef = useRef<HTMLDivElement>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const zone = useMemo(() => localZoneAbbr(), [])
@@ -172,6 +177,15 @@ export function DatabaseDateRangePicker({
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
+
+  useEffect(() => {
+    if (!open || !isMobile) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [open, isMobile])
 
   const draftFromDate = useMemo(() => parseYmd(fromInput), [fromInput])
   const draftToDate = useMemo(() => parseYmd(toInput), [toInput])
@@ -279,10 +293,20 @@ export function DatabaseDateRangePicker({
         aria-haspopup="dialog"
         onClick={() => {
           if (disabled) return
-          if (!open) syncInputsFromProps()
+          if (!open) {
+            syncInputsFromProps()
+            if (!isMobile && btnRef.current) {
+              const rect = btnRef.current.getBoundingClientRect()
+              if (rect.right < 760 && window.innerWidth - rect.left >= 760) {
+                setDesktopAlign('left')
+              } else {
+                setDesktopAlign('right')
+              }
+            }
+          }
           setOpen((prev) => !prev)
         }}
-        className="flex items-center gap-2 rounded-md border border-[#2b2f42] bg-[#11131c] px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-indigo-500/60 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+        className="flex items-center gap-2 rounded-md border border-[#2b2f42] bg-[#11131c] px-3 py-2 md:py-1.5 text-xs text-gray-200 transition-colors hover:border-indigo-500/60 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
       >
         <span className="font-medium truncate max-w-[160px] sm:max-w-none">
           {formatButtonLabel(from, to)}
@@ -291,135 +315,296 @@ export function DatabaseDateRangePicker({
         <CalendarIcon className="h-3.5 w-3.5 text-gray-400" />
       </button>
 
-      {/* Popover */}
-      {open && (
-        <div
-          ref={popRef}
-          role="dialog"
-          aria-labelledby={`${uid}-lbl`}
-          className="absolute left-0 sm:left-auto right-auto sm:right-0 z-50 mt-2 flex max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#2b2f42] bg-[#141722] shadow-2xl shadow-black/60 sm:flex-row"
-        >
-          {/* Left Column: Presets */}
-          <ul className="flex shrink-0 flex-row gap-0.5 overflow-x-auto border-b border-[#222533] p-2 sm:w-44 sm:flex-col sm:overflow-visible sm:border-b-0 sm:border-r">
-            {DATE_PRESETS.map((p) => {
-              const selected = activePresetId === p.id
-              return (
-                <li key={p.id} className="shrink-0">
+      {/* Popover / Mobile Bottom Sheet */}
+      {open &&
+        (isMobile ? (
+          createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 backdrop-blur-xs"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setOpen(false)
+              }}
+            >
+              <div
+                ref={popRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={`${uid}-lbl`}
+                className="w-full max-w-md max-h-[88dvh] flex flex-col overflow-hidden rounded-t-xl border-t border-x border-[#2b2f42] bg-[#141722] shadow-2xl shadow-black/80"
+              >
+                <div className="flex shrink-0 items-center justify-between border-b border-[#222533] px-4 py-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-100">
+                    <span>Date range</span>
+                    <span className="text-xs font-normal text-gray-500">({zone})</span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handlePresetSelect(p)}
-                    className={`flex min-h-9 w-full items-center justify-between gap-3 rounded-md px-3 text-left text-xs transition-colors cursor-pointer ${selected
-                        ? 'bg-indigo-500/15 text-white font-medium'
-                        : 'text-gray-300 hover:bg-[#1e2333]'
-                      }`}
+                    aria-label="Close date picker"
+                    onClick={() => setOpen(false)}
+                    className="flex h-9 w-9 items-center justify-center rounded-md text-gray-400 hover:bg-white/10 hover:text-white transition cursor-pointer"
                   >
-                    <span className="whitespace-nowrap">{p.label}</span>
-                    {selected && <span aria-hidden="true">&#10003;</span>}
+                    <Icon name="close" size={16} />
                   </button>
-                </li>
-              )
-            })}
-          </ul>
+                </div>
 
-          {/* Middle Column: Absolute Date Range */}
-          <div className="w-full p-3 sm:w-72 border-b border-[#222533] sm:border-b-0 sm:border-r">
-            <div className="mb-2 text-xs font-semibold text-gray-200">Absolute date range</div>
+                <div className="flex-1 overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <ul className="flex flex-wrap gap-1.5 border-b border-[#222533] p-3">
+                    {DATE_PRESETS.map((p) => {
+                      const selected = activePresetId === p.id
+                      return (
+                        <li key={p.id}>
+                          <button
+                            type="button"
+                            onClick={() => handlePresetSelect(p)}
+                            className={`flex min-h-9 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs transition-colors cursor-pointer ${
+                              selected
+                                ? 'border-indigo-500/60 bg-indigo-500/20 text-white font-medium'
+                                : 'border-[#2b2f42] bg-[#11131c] text-gray-300 hover:bg-[#1e2333]'
+                            }`}
+                          >
+                            <span className="whitespace-nowrap">{p.label}</span>
+                            {selected && <span aria-hidden="true">&#10003;</span>}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
 
-            {/* From Input */}
-            <div className="mb-2.5">
-              <label
-                htmlFor={`${uid}-from`}
-                className="mb-1 block text-xs text-gray-400"
-              >
-                From
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id={`${uid}-from`}
-                  value={fromInput}
-                  onChange={(e) => {
-                    setError(null)
-                    setFromInput(e.target.value)
-                  }}
-                  placeholder="YYYY-MM-DD"
-                  spellCheck={false}
-                  className={`${inputClass} ${fromInput && !parseYmd(fromInput) ? 'border-red-500/70' : 'border-[#2b2f42]'
+                  <div className="border-b border-[#222533] px-1">
+                    <RangeCalendar
+                      mode="range"
+                      from={draftFromDate}
+                      to={draftToDate}
+                      maxDate={new Date()}
+                      activeDateStrings={activeSet}
+                      onPick={handleCalendarDayPick}
+                      onRangeSelect={handleCalendarRangeSelect}
+                    />
+                  </div>
+
+                  <div className="p-3">
+                    <div className="mb-2 text-xs font-semibold text-gray-200">
+                      Absolute date range
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor={`${uid}-from`}
+                          className="mb-1 block text-xs text-gray-400"
+                        >
+                          From
+                        </label>
+                        <input
+                          id={`${uid}-from`}
+                          value={fromInput}
+                          onChange={(e) => {
+                            setError(null)
+                            setFromInput(e.target.value)
+                          }}
+                          placeholder="YYYY-MM-DD"
+                          spellCheck={false}
+                          className={`${inputClass} py-2 ${
+                            fromInput && !parseYmd(fromInput)
+                              ? 'border-red-500/70'
+                              : 'border-[#2b2f42]'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`${uid}-to`}
+                          className="mb-1 block text-xs text-gray-400"
+                        >
+                          To
+                        </label>
+                        <input
+                          id={`${uid}-to`}
+                          value={toInput}
+                          onChange={(e) => {
+                            setError(null)
+                            setToInput(e.target.value)
+                          }}
+                          placeholder="YYYY-MM-DD"
+                          spellCheck={false}
+                          className={`${inputClass} py-2 ${
+                            toInput && !parseYmd(toInput)
+                              ? 'border-red-500/70'
+                              : 'border-[#2b2f42]'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {error && (
+                      <div role="alert" className="mt-2 text-xs text-red-400">
+                        {error}
+                      </div>
+                    )}
+
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApply}
+                        className="flex-1 min-h-10 rounded-md bg-indigo-600 py-2 text-xs font-medium text-white transition-colors hover:bg-indigo-500 cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClear}
+                        className="min-h-10 rounded-md border border-[#2b2f42] px-4 py-2 text-xs font-medium text-gray-300 transition-colors hover:bg-[#1e2333] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+
+                    <div className="mt-3 text-[11px] text-gray-400 space-y-1">
+                      <p>Click two days on the calendar to select a range.</p>
+                      <div className="flex items-center gap-1.5 pt-1 border-t border-[#222533]">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0"
+                          aria-hidden
+                        />
+                        <span>Day has recorded transmissions</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        ) : (
+          <div
+            ref={popRef}
+            role="dialog"
+            aria-labelledby={`${uid}-lbl`}
+            className={`absolute ${desktopAlign === 'left' ? 'left-0' : 'right-0'} z-50 mt-2 flex max-w-[calc(100vw-1.5rem)] flex-row overflow-hidden rounded-xl border border-[#2b2f42] bg-[#141722] shadow-2xl shadow-black/60`}
+          >
+            {/* Left Column: Presets */}
+            <ul className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-[#222533] p-2">
+              {DATE_PRESETS.map((p) => {
+                const selected = activePresetId === p.id
+                return (
+                  <li key={p.id} className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handlePresetSelect(p)}
+                      className={`flex min-h-9 w-full items-center justify-between gap-3 rounded-md px-3 text-left text-xs transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-indigo-500/15 text-white font-medium'
+                          : 'text-gray-300 hover:bg-[#1e2333]'
+                      }`}
+                    >
+                      <span className="whitespace-nowrap">{p.label}</span>
+                      {selected && <span aria-hidden="true">&#10003;</span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+
+            {/* Middle Column: Absolute Date Range */}
+            <div className="w-72 border-r border-[#222533] p-3">
+              <div className="mb-2 text-xs font-semibold text-gray-200">Absolute date range</div>
+
+              {/* From Input */}
+              <div className="mb-2.5">
+                <label
+                  htmlFor={`${uid}-from`}
+                  className="mb-1 block text-xs text-gray-400"
+                >
+                  From
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id={`${uid}-from`}
+                    value={fromInput}
+                    onChange={(e) => {
+                      setError(null)
+                      setFromInput(e.target.value)
+                    }}
+                    placeholder="YYYY-MM-DD"
+                    spellCheck={false}
+                    className={`${inputClass} ${
+                      fromInput && !parseYmd(fromInput) ? 'border-red-500/70' : 'border-[#2b2f42]'
                     }`}
-                />
+                  />
+                </div>
               </div>
-            </div>
 
-            {/* To Input */}
-            <div className="mb-2.5">
-              <label
-                htmlFor={`${uid}-to`}
-                className="mb-1 block text-xs text-gray-400"
-              >
-                To
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id={`${uid}-to`}
-                  value={toInput}
-                  onChange={(e) => {
-                    setError(null)
-                    setToInput(e.target.value)
-                  }}
-                  placeholder="YYYY-MM-DD"
-                  spellCheck={false}
-                  className={`${inputClass} ${toInput && !parseYmd(toInput) ? 'border-red-500/70' : 'border-[#2b2f42]'
+              {/* To Input */}
+              <div className="mb-2.5">
+                <label
+                  htmlFor={`${uid}-to`}
+                  className="mb-1 block text-xs text-gray-400"
+                >
+                  To
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id={`${uid}-to`}
+                    value={toInput}
+                    onChange={(e) => {
+                      setError(null)
+                      setToInput(e.target.value)
+                    }}
+                    placeholder="YYYY-MM-DD"
+                    spellCheck={false}
+                    className={`${inputClass} ${
+                      toInput && !parseYmd(toInput) ? 'border-red-500/70' : 'border-[#2b2f42]'
                     }`}
-                />
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <div role="alert" className="mb-2 text-xs text-red-400">
+                  {error}
+                </div>
+              )}
+
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleApply}
+                  className="flex-1 rounded-md bg-indigo-600 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 cursor-pointer"
+                >
+                  Apply
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  className="rounded-md border border-[#2b2f42] px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:bg-[#1e2333] cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+
+              {/* Hint & Legend */}
+              <div className="mt-3 text-[11px] text-gray-400 space-y-1">
+                <p>Click two days on the calendar to select a range.</p>
+                <div className="flex items-center gap-1.5 pt-1 border-t border-[#222533]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0" aria-hidden />
+                  <span>Day has recorded transmissions</span>
+                </div>
               </div>
             </div>
 
-            {error && (
-              <div role="alert" className="mb-2 text-xs text-red-400">
-                {error}
-              </div>
-            )}
-
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={handleApply}
-                className="flex-1 rounded-md bg-indigo-600 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 cursor-pointer"
-              >
-                Apply
-              </button>
-              <button
-                type="button"
-                onClick={handleClear}
-                className="rounded-md border border-[#2b2f42] px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:bg-[#1e2333] cursor-pointer"
-              >
-                Clear
-              </button>
-            </div>
-
-            {/* Hint & Legend */}
-            <div className="mt-3 text-[11px] text-gray-400 space-y-1">
-              <p>Click two days on the calendar to select a range.</p>
-              <div className="flex items-center gap-1.5 pt-1 border-t border-[#222533]">
-                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0" aria-hidden />
-                <span>Day has recorded transmissions</span>
-              </div>
+            {/* Right Column: Month Range Calendar */}
+            <div className="p-1">
+              <RangeCalendar
+                mode="range"
+                from={draftFromDate}
+                to={draftToDate}
+                maxDate={new Date()}
+                activeDateStrings={activeSet}
+                onPick={handleCalendarDayPick}
+                onRangeSelect={handleCalendarRangeSelect}
+              />
             </div>
           </div>
-
-          {/* Right Column: Month Range Calendar */}
-          <div className="p-1">
-            <RangeCalendar
-              mode="range"
-              from={draftFromDate}
-              to={draftToDate}
-              maxDate={new Date()}
-              activeDateStrings={activeSet}
-              onPick={handleCalendarDayPick}
-              onRangeSelect={handleCalendarRangeSelect}
-            />
-          </div>
-        </div>
-      )}
+        ))}
     </div>
   )
 }

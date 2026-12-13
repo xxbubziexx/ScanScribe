@@ -10,6 +10,7 @@ import {
   formatTimeLong,
   getEventActivityTime,
 } from '@/pages/Events/IncidentsPage'
+import { Icon } from '@/components/ui/Icon'
 
 export type FilterMode = 'open' | 'closed' | 'mapped' | 'all'
 export type Timeframe = '24h' | '3day' | '7day' | 'all'
@@ -131,7 +132,7 @@ const CommandCenterFeedCard = memo(function CommandCenterFeedCard({
             className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono border border-indigo-500/25 shrink-0 inline-flex items-center gap-1"
             title={`${typeof ev.spansAttached === 'number' ? ev.spansAttached : 1} attached transmission${(typeof ev.spansAttached === 'number' ? ev.spansAttached : 1) === 1 ? '' : 's'}`}
           >
-            <span>📎</span>
+            <Icon name="paperclip" />
             <span>
               {typeof ev.spansAttached === 'number' ? ev.spansAttached : 1}{' '}
               {(typeof ev.spansAttached === 'number' ? ev.spansAttached : 1) === 1
@@ -176,7 +177,7 @@ const CommandCenterFeedCard = memo(function CommandCenterFeedCard({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <span>{isMapped ? '📍' : '⚠️'}</span>
+            <Icon name={isMapped ? 'pin' : 'warning'} />
             <span
               className="truncate font-medium text-gray-200"
               title={ev.resolvedAddress || ev.location || ''}
@@ -215,7 +216,7 @@ const CommandCenterFeedCard = memo(function CommandCenterFeedCard({
                     }}
                     title="Click on the map to place a pin for this incident"
                   >
-                    <span>📍</span> Pick on Map
+                    <Icon name="pin" /> Pick on Map
                   </button>
                 )}
               </>
@@ -230,7 +231,7 @@ const CommandCenterFeedCard = memo(function CommandCenterFeedCard({
               }}
               title="Search and assign address"
             >
-              🔍
+              <Icon name="search" />
             </button>
           </div>
         </div>
@@ -564,7 +565,7 @@ function CommandCenterFeedComponent({
         {/* Top Header Row with Title and Stats */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="text-lg">📡</span>
+            <Icon name="radio" className="text-lg" />
             <h2 className="font-bold text-gray-100 tracking-wide text-[15px]">
               Live Incident Feed
             </h2>
@@ -577,7 +578,7 @@ function CommandCenterFeedComponent({
         {/* Search Bar */}
         <div className="relative">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500 text-xs">
-            🔍
+            <Icon name="search" />
           </span>
           <input
             type="text"
@@ -672,7 +673,7 @@ function CommandCenterFeedComponent({
       <div className="ss-cc-feed-list">
         {events.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-8 text-center text-gray-500">
-            <span className="text-3xl mb-2">📻</span>
+            <Icon name="radio" className="text-3xl mb-2" />
             <p className="text-sm font-semibold text-gray-400">No matching incidents</p>
             <p className="text-xs text-gray-600 mt-1">Try adjusting your filters or search query</p>
           </div>

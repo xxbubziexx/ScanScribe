@@ -26,6 +26,7 @@ from ..services.metadata_engine import (
     serialize_log_radio_metadata,
 )
 from ..services.redaction_service import redact_ssn
+from ..services.retention import delete_log_entry_dependents
 from ..utils.audio_paths import NOT_SAVED, is_saved, resolve_audio_file
 from .auth import get_current_active_user
 
@@ -365,19 +366,26 @@ async def delete_log(
     if not log:
         raise HTTPException(status_code=404, detail="Log entry not found")
     
-    # Delete associated audio file if exists
+    # Delete associated audio file first so unlink failure never orphans a file on disk
     if is_saved(log.audio_path):
         settings = get_settings()
         audio_file = resolve_audio_file(log.audio_path, Path(settings.output_dir))
         if audio_file:
             try:
                 audio_file.unlink()
+            except FileNotFoundError:
+                pass
             except OSError as exc:
                 logger.warning("could not delete audio %s: %s", audio_file, exc)
-    
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to delete associated audio file: {exc}",
+                )
+
+    delete_log_entry_dependents(db, [log.id])
     db.delete(log)
     db.commit()
-    
+
     return {"success": True, "message": "Entry deleted"}
 
 
@@ -399,26 +407,42 @@ async def bulk_delete_logs(
         raise HTTPException(status_code=400, detail="No IDs provided")
     
     settings = get_settings()
-    deleted_count = 0
-    
-    for log_id in request.ids:
+    output_dir = Path(settings.output_dir)
+    unique_ids = list(dict.fromkeys(request.ids))
+    deletable_logs: List[LogEntry] = []
+    deletable_ids: List[int] = []
+    skipped_count = 0
+
+    for log_id in unique_ids:
         log = db.query(LogEntry).filter(LogEntry.id == log_id).first()
-        if log:
-            # Delete associated audio file if exists
-            if is_saved(log.audio_path):
-                audio_file = resolve_audio_file(log.audio_path, Path(settings.output_dir))
-                if audio_file:
-                    try:
-                        audio_file.unlink()
-                    except OSError as exc:
-                        logger.warning("could not delete audio %s: %s", audio_file, exc)
-            
-            db.delete(log)
-            deleted_count += 1
-    
+        if not log:
+            continue
+        if is_saved(log.audio_path):
+            audio_file = resolve_audio_file(log.audio_path, output_dir)
+            if audio_file:
+                try:
+                    audio_file.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    logger.warning(
+                        "could not delete audio %s (skipping log_id=%s): %s",
+                        audio_file,
+                        log.id,
+                        exc,
+                    )
+                    skipped_count += 1
+                    continue
+        deletable_logs.append(log)
+        deletable_ids.append(int(log.id))
+
+    delete_log_entry_dependents(db, deletable_ids)
+    for log in deletable_logs:
+        db.delete(log)
+
     db.commit()
-    
-    return {"success": True, "deleted": deleted_count}
+
+    return {"success": True, "deleted": len(deletable_logs), "skipped": skipped_count}
 
 
 class BulkDownloadRequest(BaseModel):

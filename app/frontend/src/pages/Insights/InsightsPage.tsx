@@ -111,7 +111,7 @@ export function InsightsPage() {
   const asrQuality = statsData?.asr_quality
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full min-w-0 space-y-4">
       <StatsPanel
         summary={summary}
         liveCpm={liveCpm}

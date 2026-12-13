@@ -4,25 +4,27 @@ import { createPortal } from 'react-dom'
 import { useAuth } from '@/context/AuthContext'
 import { useAdminCapability } from '@/hooks/useAdminCapability'
 import { NotificationBell } from './NotificationBell'
+import { Icon, type IconName } from '@/components/ui/Icon'
+import { ScanScribeLogo } from '@/components/ui/ScanScribeLogo'
 
 interface NavItemDef {
   to: string
   label: string
-  icon: string
+  icon: IconName
   end?: boolean
   adminOnly?: boolean
 }
 
 const NAV_ITEMS: readonly NavItemDef[] = [
-  { to: '/', label: 'Command Center', icon: '🗺️', end: true },
-  { to: '/dashboard', label: 'Audio Feed', icon: '📻' },
-  { to: '/insights', label: 'Insights', icon: '📊' },
-  { to: '/search', label: 'Search', icon: '🔍' },
-  { to: '/intel', label: 'Intel', icon: '💬' },
-  { to: '/events', label: 'Incident Tracker', icon: '🚨' },
+  { to: '/', label: 'Command Center', icon: 'map', end: true },
+  { to: '/dashboard', label: 'Audio Feed', icon: 'radio' },
+  { to: '/insights', label: 'Insights', icon: 'chart' },
+  { to: '/search', label: 'Search', icon: 'search' },
+  { to: '/intel', label: 'Intel', icon: 'chat' },
+  { to: '/events', label: 'Incident Tracker', icon: 'flag' },
 
-  { to: '/data', label: 'Database', icon: '💾', adminOnly: true },
-  { to: '/settings', label: 'Settings', icon: '⚙️', adminOnly: true },
+  { to: '/data', label: 'Database', icon: 'database', adminOnly: true },
+  { to: '/settings', label: 'Settings', icon: 'settings', adminOnly: true },
 ] as const
 
 export function TopNav() {
@@ -67,7 +69,8 @@ export function TopNav() {
           }
           onClick={() => setMenuOpen(false)}
         >
-          ScanScribe
+          <ScanScribeLogo variant="mark" size={34} className="-translate-y-0.5" />
+          <span>ScanScribe</span>
         </NavLink>
 
         <nav className="ss-top-nav ss-top-nav--desktop">
@@ -138,7 +141,7 @@ export function TopNav() {
               <div className="p-4 pt-[max(1rem,env(safe-area-inset-top))] border-b border-white/10 bg-white/[0.02] shrink-0">
                 <div className="flex items-center justify-between">
                   <span className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-                    <span>🎙️</span> ScanScribe
+                    <ScanScribeLogo variant="solid" size={22} /> ScanScribe
                   </span>
                   <button
                     type="button"
@@ -187,7 +190,7 @@ export function TopNav() {
                       }`
                     }
                   >
-                    <span className="text-lg shrink-0">{item.icon}</span>
+                    <Icon name={item.icon} size={18} className="shrink-0" />
                     <span className="flex-1 text-sm">{item.label}</span>
                   </NavLink>
                 ))}
@@ -203,7 +206,7 @@ export function TopNav() {
                   }}
                   className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-300 font-medium text-sm hover:bg-red-500/20 transition min-h-[48px] cursor-pointer"
                 >
-                  <span>🚪</span>
+                  <Icon name="logout" />
                   <span>Log Out</span>
                 </button>
               </div>

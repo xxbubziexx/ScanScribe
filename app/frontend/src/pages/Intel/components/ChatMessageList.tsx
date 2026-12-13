@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import type { ChatMessage, ChatStreamMeta, ToolCallRecord } from '@/types/chat'
 import { ThinkingAccordion } from './ThinkingAccordion'
 import { ToolCallCard } from './ToolCallCard'
+import { Icon } from '@/components/ui/Icon'
 
 interface ChatMessageListProps {
   messages: ChatMessage[]
@@ -160,7 +161,7 @@ export function ChatMessageList({
                     className="inline-flex items-center gap-1.5 mx-1 my-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-indigo-950 via-indigo-900 to-indigo-950 hover:from-indigo-900 hover:to-indigo-800 text-indigo-200 hover:text-white border border-indigo-500/70 hover:border-indigo-400 transition-all cursor-pointer select-none shadow-md group align-middle active:scale-[0.98]"
                     title={`Load ${scopeIds.length > 0 ? `${scopeIds.length} ` : ''}incident transmissions into the audio deck for chronological playback`}
                   >
-                    <span className="text-amber-400 text-xs group-hover:scale-110 transition-transform">⚡</span>
+                    <Icon name="bolt" className="text-amber-400 text-xs group-hover:scale-110 transition-transform" />
                     <span className="font-semibold">{children}</span>
                     {scopeIds.length > 0 && (
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-800/90 text-indigo-200 border border-indigo-600/50">
@@ -202,7 +203,7 @@ export function ChatMessageList({
                     title={`Listen to original radio transmission #${finalId} in audio panel`}
                   >
                     <span>TX #{finalId}</span>
-                    <span className="text-[10px]">🔊</span>
+                    <Icon name="volume" className="text-[10px]" />
                   </button>
                 )
               }
@@ -375,7 +376,7 @@ export function ChatMessageList({
                             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-indigo-950/90 hover:bg-indigo-900 text-indigo-200 hover:text-white border border-indigo-700/70 hover:border-indigo-400 transition-all cursor-pointer shadow-xs active:scale-[0.98]"
                             title="Load all transmissions cited in this incident response into the audio deck for chronological playback"
                           >
-                            <span className="text-amber-400 text-xs">⚡</span>
+                            <Icon name="bolt" className="text-amber-400 text-xs" />
                             <span>Scope Incident Audio ({citedIds.length})</span>
                             <span className="text-[10px] text-indigo-400">▶</span>
                           </button>
@@ -389,7 +390,7 @@ export function ChatMessageList({
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#161a29] hover:bg-[#20263b] text-gray-400 hover:text-gray-200 border border-[#2b324a] hover:border-gray-500 transition-all cursor-pointer shadow-xs"
                           title="Open audio deck scoped to this incident"
                         >
-                          <span>📻</span>
+                          <Icon name="radio" />
                           <span>Deck ({citedIds.length})</span>
                         </button>
                       </div>

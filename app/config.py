@@ -530,7 +530,7 @@ class Settings:
         
         # Security settings from environment variables (not in config.yml)
         self.secret_key = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
-        self.access_token_expire_minutes = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+        self.access_token_expire_minutes = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "0"))
         self.algorithm = "HS256"
         
         # Directory paths from environment variables
