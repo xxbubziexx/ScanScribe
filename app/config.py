@@ -50,6 +50,7 @@ class WatcherConfig(BaseModel):
 class StorageConfig(BaseModel):
     """Storage configuration."""
     save_audio_for_playback: bool = True
+    sanitize_audio_filenames: bool = True
     retention_days: int = 30
     cleanup_hour: int = 3
 

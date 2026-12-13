@@ -42,16 +42,20 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 
-def sanitize_audio_filename(raw_name: str, *, max_stem_length: int = 180) -> str:
-    """Sanitize a raw audio filename into a safe single-component basename.
+def sanitize_audio_filename(
+    raw_name: str,
+    *,
+    max_stem_length: int = 180,
+    strict: bool = True,
+) -> str:
+    """Normalize a raw audio filename into a safe single-component basename.
 
-    Extracts the basename across both POSIX and Windows separators, strips ASCII
-    control characters, replaces filesystem/URL-unsafe characters (``<>:"|?*#%``)
-    with ``_`` while preserving recorder metadata delimiters (``_``, ``-``,
-    ``.``, spaces, ``()``, ``[]``), lowercases the suffix, strips leading/trailing
-    dots and spaces from the stem, prefixes Windows reserved device names with
-    ``_``, and clamps the stem to ``max_stem_length``. Returns ``""`` when no
-    valid stem remains.
+    Always enforces path-traversal defense (basename extraction across POSIX and
+    Windows separators, ASCII control-char stripping, rejecting ``""`` / ``.`` /
+    ``..``). When ``strict=True``, also replaces filesystem/URL-unsafe chars
+    (``<>:"|?*#%``) with ``_``, strips leading/trailing stem dots/spaces,
+    prefixes Windows reserved device names, lowercases the suffix, and clamps
+    the stem to ``max_stem_length``. Returns ``""`` when no valid stem remains.
     """
     if not raw_name or max_stem_length <= 0:
         return ""
@@ -62,7 +66,16 @@ def sanitize_audio_filename(raw_name: str, *, max_stem_length: int = 180) -> str
     if not basename:
         return ""
 
-    cleaned = _CONTROL_CHARS_RE.sub("", basename)
+    cleaned = _CONTROL_CHARS_RE.sub("", basename).strip()
+    if not cleaned or cleaned in {".", ".."}:
+        return ""
+
+    if not strict:
+        parsed_raw = PurePosixPath(cleaned)
+        if not parsed_raw.stem and not parsed_raw.name:
+            return ""
+        return parsed_raw.name
+
     cleaned = _UNSAFE_CHARS_RE.sub("_", cleaned).strip().rstrip(". ")
     if not cleaned:
         return ""
@@ -121,6 +134,8 @@ def shard_target(
     output_dir: Path,
     log_date: Optional[str],
     filename: str,
+    *,
+    sanitize: bool = True,
 ) -> Tuple[Path, str]:
     """Absolute destination and the value to persist in ``audio_path``.
 
@@ -128,7 +143,7 @@ def shard_target(
     flat equivalent when ``log_date`` is missing or malformed. The caller is
     responsible for creating the parent directory.
     """
-    safe_name = sanitize_audio_filename(filename)
+    safe_name = sanitize_audio_filename(filename, strict=sanitize)
     if not safe_name:
         raise ValueError(f"Invalid audio filename after sanitization: {filename!r}")
     parts = shard_parts(log_date)
@@ -140,6 +155,8 @@ def unique_shard_target(
     output_dir: Path,
     log_date: Optional[str],
     filename: str,
+    *,
+    sanitize: bool = True,
 ) -> Tuple[Path, str]:
     """Return a non-colliding ``shard_target`` destination and ``audio_path``.
 
@@ -147,7 +164,7 @@ def unique_shard_target(
     already exists so two uploads that normalize to the same filename on the
     same day never overwrite each other.
     """
-    dest, stored = shard_target(output_dir, log_date, filename)
+    dest, stored = shard_target(output_dir, log_date, filename, sanitize=sanitize)
     if not dest.exists():
         return dest, stored
 

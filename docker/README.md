@@ -14,7 +14,7 @@ While ScanScribe is also distributed as a native station installer with an isola
 ---
 
 ## v2.2.0 Operational Highlights
-- **Sharded Audio Storage, DB Compaction & Clean Retention:** New recordings are saved under `audio_storage/YYYY/MM/DD/`. Run `POST /api/maintenance/optimize-db` (`checkpoint`/`vacuum`/`optimize`) or `POST /api/maintenance/purge` (admin-only, supports `dry_run` and `vacuum`), or invoke retention directly inside the container:
+- **Sharded Audio Storage, DB Compaction & Clean Retention:** New recordings are saved under `audio_storage/YYYY/MM/DD/`, with unconditional path-traversal hardening on `POST /api/upload/audio`, collision-safe archival, and a configurable `storage.sanitize_audio_filenames` toggle in `Settings -> Storage & Retention`. Run `POST /api/maintenance/optimize-db` (`checkpoint`/`vacuum`/`optimize`) or `POST /api/maintenance/purge` (admin-only, supports `dry_run` and `vacuum`), or invoke retention directly inside the container:
   ```bash
   docker compose exec scanscribe python -m app.services.retention --days 30          # dry run
   docker compose exec scanscribe python -m app.services.retention --days 30 --apply  # execute

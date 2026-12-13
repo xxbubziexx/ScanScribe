@@ -439,8 +439,10 @@ class QueueProcessor:
             timestamp = file_timestamp
             log_date = timestamp.strftime("%Y-%m-%d")
             
-            # Determine audio storage path
-            save_audio = self.config.storage.save_audio_for_playback
+            # Determine audio storage path (read current settings so Storage toggles apply without restart)
+            fresh_storage = getattr(get_settings().config, "storage", self.config.storage)
+            save_audio = bool(fresh_storage.save_audio_for_playback)
+            sanitize_names = bool(getattr(fresh_storage, "sanitize_audio_filenames", True))
             speech_only_path = result.get("speech_only_audio_path")
             persisted_filename = filename
             if speech_only_path and Path(speech_only_path).exists():
@@ -448,7 +450,7 @@ class QueueProcessor:
                 if save_audio:
                     stored_name = audio_path.stem + ".wav"
                     audio_dest, audio_path_stored = unique_shard_target(
-                        self.audio_storage, log_date, stored_name
+                        self.audio_storage, log_date, stored_name, sanitize=sanitize_names
                     )
                     await asyncio.to_thread(audio_dest.parent.mkdir, parents=True, exist_ok=True)
                     await asyncio.to_thread(shutil.move, speech_only_path, str(audio_dest))
@@ -463,7 +465,7 @@ class QueueProcessor:
             elif save_audio:
                 # Move original into its date directory
                 audio_dest, audio_path_stored = unique_shard_target(
-                    self.audio_storage, log_date, filename
+                    self.audio_storage, log_date, filename, sanitize=sanitize_names
                 )
                 await asyncio.to_thread(audio_dest.parent.mkdir, parents=True, exist_ok=True)
                 await asyncio.to_thread(shutil.move, str(audio_path), str(audio_dest))

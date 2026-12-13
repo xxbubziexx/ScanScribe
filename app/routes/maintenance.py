@@ -59,6 +59,9 @@ def get_retention_config(
         retention_days=s.config.storage.retention_days,
         cleanup_hour=s.config.storage.cleanup_hour,
         save_audio_for_playback=bool(s.config.storage.save_audio_for_playback),
+        sanitize_audio_filenames=bool(
+            getattr(s.config.storage, "sanitize_audio_filenames", True)
+        ),
     )
 
 
@@ -87,6 +90,7 @@ def update_retention_config(
         cfg_dict["storage"] = storage_section
 
     storage_section["save_audio_for_playback"] = bool(request.save_audio_for_playback)
+    storage_section["sanitize_audio_filenames"] = bool(request.sanitize_audio_filenames)
     storage_section["retention_days"] = int(request.retention_days)
     storage_section["cleanup_hour"] = int(request.cleanup_hour)
 
@@ -100,9 +104,10 @@ def update_retention_config(
 
     reloaded = reload_settings()
     logger.info(
-        "Storage policy updated by %s: save_audio=%s retention_days=%d cleanup_hour=%d",
+        "Storage policy updated by %s: save_audio=%s sanitize_filenames=%s retention_days=%d cleanup_hour=%d",
         current_user.username,
         reloaded.config.storage.save_audio_for_playback,
+        getattr(reloaded.config.storage, "sanitize_audio_filenames", True),
         reloaded.config.storage.retention_days,
         reloaded.config.storage.cleanup_hour,
     )
@@ -110,6 +115,9 @@ def update_retention_config(
         retention_days=reloaded.config.storage.retention_days,
         cleanup_hour=reloaded.config.storage.cleanup_hour,
         save_audio_for_playback=bool(reloaded.config.storage.save_audio_for_playback),
+        sanitize_audio_filenames=bool(
+            getattr(reloaded.config.storage, "sanitize_audio_filenames", True)
+        ),
     )
 
 

@@ -10,12 +10,14 @@ class RetentionConfigResponse(BaseModel):
     retention_days: int
     cleanup_hour: int
     save_audio_for_playback: bool = True
+    sanitize_audio_filenames: bool = True
 
 
 class StoragePolicyUpdateRequest(BaseModel):
     """Admin request to update persistent storage retention settings."""
 
     save_audio_for_playback: bool
+    sanitize_audio_filenames: bool = True
     retention_days: int = Field(..., ge=0, le=3650)
     cleanup_hour: int = Field(..., ge=0, le=23)
 

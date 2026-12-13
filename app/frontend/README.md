@@ -39,7 +39,7 @@ npm run test
   - Collapsible secondary Filters drawer and transcript-first result cards on `/search`.
   - Portaled viewport-clamped `WidgetInfoTooltip` and `overflow-x: clip` root shell on `/insights` (preserving sticky `TopNav`).
   - Wrapped mobile layout on the OpenRouter Rate Limit banner and redesigned `/events/debug` outcome feed.
-- **Database Workbench (`/data/*`) & Settings (`/settings`):** Full-bleed schema workbench with drag-resizable persisted columns, asc/desc sorting across all tables, multi-select talkgroup filter, inline NER span highlighting with legacy text-anchored fallback + **Highlight NER labels** toggle (`SpansTable` / `HighlightedTranscript`), first-run onboarding wizard (`/onboarding`), configurable File Metadata & Unit IDs tab, Simple/Advanced `StorageSettingsPanel.tsx` with `InfoTooltip` helpers, `NotificationsSettingsPanel.tsx`, and merged `Settings -> Users & Access` tab.
+- **Database Workbench (`/data/*`) & Settings (`/settings`):** Full-bleed schema workbench with drag-resizable persisted columns, asc/desc sorting across all tables, multi-select talkgroup filter, inline NER span highlighting with legacy text-anchored fallback + **Highlight NER labels** toggle (`SpansTable` / `HighlightedTranscript`), first-run onboarding wizard (`/onboarding`), configurable File Metadata & Unit IDs tab, Simple/Advanced `StorageSettingsPanel.tsx` (including **Sanitize audio filenames** toggle for `storage.sanitize_audio_filenames`) with `InfoTooltip` helpers, `NotificationsSettingsPanel.tsx`, and merged `Settings -> Users & Access` tab.
 
 ## Routes & Structure
 

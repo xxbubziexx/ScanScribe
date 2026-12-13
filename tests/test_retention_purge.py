@@ -587,7 +587,7 @@ def test_settings_audio_storage_purge_prunes_dirs_and_protects_failed_paths(isol
 def test_retention_config_put_updates_yaml_and_reloads(tmp_path, monkeypatch):
     cfg_file = tmp_path / "config.yml"
     cfg_file.write_text(
-        "whisper:\n  model: base\nstorage:\n  save_audio_for_playback: true\n  retention_days: 30\n  cleanup_hour: 3\n",
+        "whisper:\n  model: base\nstorage:\n  save_audio_for_playback: true\n  sanitize_audio_filenames: true\n  retention_days: 30\n  cleanup_hour: 3\n",
         encoding="utf-8",
     )
 
@@ -599,6 +599,7 @@ def test_retention_config_put_updates_yaml_and_reloads(tmp_path, monkeypatch):
             config=SimpleNamespace(
                 storage=SimpleNamespace(
                     save_audio_for_playback=st["save_audio_for_playback"],
+                    sanitize_audio_filenames=st.get("sanitize_audio_filenames", True),
                     retention_days=st["retention_days"],
                     cleanup_hour=st["cleanup_hour"],
                 )
@@ -622,18 +623,29 @@ def test_retention_config_put_updates_yaml_and_reloads(tmp_path, monkeypatch):
     try:
         r_forbidden = client.put(
             "/api/maintenance/retention-config",
-            json={"save_audio_for_playback": False, "retention_days": 14, "cleanup_hour": 5},
+            json={
+                "save_audio_for_playback": False,
+                "sanitize_audio_filenames": False,
+                "retention_days": 14,
+                "cleanup_hour": 5,
+            },
         )
         assert r_forbidden.status_code == 403
 
         current_user.is_admin = True
         r_ok = client.put(
             "/api/maintenance/retention-config",
-            json={"save_audio_for_playback": False, "retention_days": 14, "cleanup_hour": 5},
+            json={
+                "save_audio_for_playback": False,
+                "sanitize_audio_filenames": False,
+                "retention_days": 14,
+                "cleanup_hour": 5,
+            },
         )
         assert r_ok.status_code == 200
         assert r_ok.json() == {
             "save_audio_for_playback": False,
+            "sanitize_audio_filenames": False,
             "retention_days": 14,
             "cleanup_hour": 5,
         }
@@ -643,6 +655,7 @@ def test_retention_config_put_updates_yaml_and_reloads(tmp_path, monkeypatch):
         assert persisted["whisper"]["model"] == "base"
         assert persisted["storage"] == {
             "save_audio_for_playback": False,
+            "sanitize_audio_filenames": False,
             "retention_days": 14,
             "cleanup_hour": 5,
         }

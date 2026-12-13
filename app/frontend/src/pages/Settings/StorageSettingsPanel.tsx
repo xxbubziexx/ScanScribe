@@ -68,6 +68,7 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
   // Synchronized policy form state (backed by GET/PUT /api/maintenance/retention-config)
   const [policyHydrated, setPolicyHydrated] = useState(false)
   const [saveAudio, setSaveAudio] = useState(true)
+  const [sanitizeFilenames, setSanitizeFilenames] = useState(true)
   const [keepDaysInput, setKeepDaysInput] = useState('30')
   const [cleanupHour, setCleanupHour] = useState(3)
 
@@ -125,6 +126,7 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
     const cfg = retentionConfigQuery.data
     if (!cfg || policyHydrated) return
     setSaveAudio(cfg.save_audio_for_playback ?? true)
+    setSanitizeFilenames(cfg.sanitize_audio_filenames ?? true)
     setKeepDaysInput(String(cfg.retention_days ?? 30))
     setCleanupHour(cfg.cleanup_hour ?? 3)
     if (cfg.retention_days > 0) {
@@ -166,12 +168,14 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
       }
       return maintenanceApi.updateRetentionConfig({
         save_audio_for_playback: saveAudio,
+        sanitize_audio_filenames: sanitizeFilenames,
         retention_days: parsedDays,
         cleanup_hour: cleanupHour,
       })
     },
     onSuccess: (cfg) => {
       setSaveAudio(cfg.save_audio_for_playback ?? saveAudio)
+      setSanitizeFilenames(cfg.sanitize_audio_filenames ?? sanitizeFilenames)
       setKeepDaysInput(String(cfg.retention_days))
       setCleanupHour(cfg.cleanup_hour ?? cleanupHour)
       if (cfg.retention_days > 0) setManualDaysInput(String(cfg.retention_days))
@@ -553,6 +557,27 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
                     onChange={(e) => setSaveAudio(e.target.checked)}
                   />
                   <span>Save audio recordings</span>
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="ss-form-label mb-0 inline-flex items-center gap-1.5">
+                  Filename safety
+                  <InfoTooltip
+                    label="About filename sanitization"
+                    title="Sanitize Audio Filenames"
+                    content="When enabled, replaces Windows/URL-unsafe characters (< > : \u0022 | ? * # %), strips hidden leading dots, prefixes Windows reserved device names, and caps long stems at 180 chars before storage and ZIP export. Path-traversal protection always stays active."
+                  />
+                </span>
+                <label className="flex h-[38px] cursor-pointer select-none items-center gap-2 rounded border border-white/15 bg-black/30 px-3 text-sm text-gray-200">
+                  <input
+                    type="checkbox"
+                    className="rounded border-white/20 bg-black/40 text-indigo-500"
+                    checked={sanitizeFilenames}
+                    disabled={!isAdmin}
+                    onChange={(e) => setSanitizeFilenames(e.target.checked)}
+                  />
+                  <span>Sanitize audio filenames</span>
                 </label>
               </div>
 
@@ -1083,6 +1108,29 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
                   />
                   <span>
                     Save audio (<code className="font-mono text-xs text-indigo-300">save_audio_for_playback</code>)
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="ss-form-label mb-0 inline-flex items-center gap-1.5">
+                  Filename normalization
+                  <InfoTooltip
+                    label="About filename sanitization"
+                    title="Sanitize Audio Filenames"
+                    content="Replaces <>:\u0022|?*#% with _, strips leading/trailing dots, prefixes Windows device names, and clamps stems to 180 chars during upload and sharded archival (after metadata parsing). Traversal and control-char defense remain unconditionally enforced."
+                  />
+                </span>
+                <label className="flex h-[38px] cursor-pointer select-none items-center gap-2 rounded border border-white/15 bg-black/30 px-3 text-sm text-gray-200">
+                  <input
+                    type="checkbox"
+                    className="rounded border-white/20 bg-black/40 text-indigo-500"
+                    checked={sanitizeFilenames}
+                    disabled={!isAdmin}
+                    onChange={(e) => setSanitizeFilenames(e.target.checked)}
+                  />
+                  <span>
+                    Sanitize filenames (<code className="font-mono text-xs text-indigo-300">sanitize_audio_filenames</code>)
                   </span>
                 </label>
               </div>

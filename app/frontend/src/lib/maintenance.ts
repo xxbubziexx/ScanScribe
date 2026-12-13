@@ -4,10 +4,12 @@ export interface RetentionConfig {
   retention_days: number
   cleanup_hour: number | null
   save_audio_for_playback?: boolean
+  sanitize_audio_filenames?: boolean
 }
 
 export interface StoragePolicyUpdate {
   save_audio_for_playback: boolean
+  sanitize_audio_filenames: boolean
   retention_days: number
   cleanup_hour: number
 }

@@ -52,6 +52,7 @@ describe('StorageSettingsPanel', () => {
       retention_days: 30,
       cleanup_hour: 3,
       save_audio_for_playback: true,
+      sanitize_audio_filenames: true,
     })
 
     vi.mocked(maintenanceApi.stats).mockResolvedValue({
@@ -188,6 +189,7 @@ describe('StorageSettingsPanel', () => {
 
     vi.mocked(maintenanceApi.updateRetentionConfig).mockResolvedValue({
       save_audio_for_playback: false,
+      sanitize_audio_filenames: false,
       retention_days: 14,
       cleanup_hour: 5,
     })
@@ -203,6 +205,7 @@ describe('StorageSettingsPanel', () => {
     })
 
     fireEvent.click(screen.getByLabelText(/save audio recordings/i))
+    fireEvent.click(screen.getByLabelText(/sanitize audio filenames/i))
     fireEvent.change(screen.getByLabelText(/keep data for \(days\)/i), {
       target: { value: '14' },
     })
@@ -214,6 +217,7 @@ describe('StorageSettingsPanel', () => {
     await waitFor(() => {
       expect(maintenanceApi.updateRetentionConfig).toHaveBeenCalledWith({
         save_audio_for_playback: false,
+        sanitize_audio_filenames: false,
         retention_days: 14,
         cleanup_hour: 5,
       })
@@ -230,6 +234,7 @@ describe('StorageSettingsPanel', () => {
 
     fireEvent.click(screen.getByLabelText(/advanced mode/i))
 
+    expect(screen.getByLabelText(/sanitize_audio_filenames/i)).toBeInTheDocument()
     const walTipBtn = await screen.findByRole('button', { name: 'Info: WAL buffer' })
     fireEvent.click(walTipBtn)
     const advTooltip = await screen.findByRole('tooltip')

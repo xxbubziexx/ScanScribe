@@ -38,7 +38,10 @@ async def upload_audio(
         logger.warning(f"❌ Missing filename from {current_user.username}")
         raise HTTPException(status_code=400, detail="Missing filename")
 
-    safe_filename = sanitize_audio_filename(raw_filename)
+    sanitize_names = bool(
+        getattr(settings.config.storage, "sanitize_audio_filenames", True)
+    )
+    safe_filename = sanitize_audio_filename(raw_filename, strict=sanitize_names)
     if not safe_filename:
         logger.warning(f"❌ Invalid filename from {current_user.username}: {raw_filename!r}")
         raise HTTPException(status_code=400, detail="Invalid filename")

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.database import get_db
 from app.main import app
+from app.routes import upload as upload_route
 from app.routes.auth import get_current_active_user
 from app.schemas.metadata import MetadataProfile
 from app.services.metadata_engine import (
@@ -398,3 +399,43 @@ def test_metadata_extraction_parity_across_recorder_profiles():
         assert san_res["matched_profile_id"] == raw_res["matched_profile_id"]
         assert san_res["db_preview"] == raw_res["db_preview"]
         assert parse_timestamp_from_filename(sanitized_name) == parse_timestamp_from_filename(raw_name)
+
+
+def test_non_strict_sanitization_preserves_custom_chars_while_blocking_traversal(
+    upload_client, monkeypatch
+):
+    # Direct unit checks when strict=False
+    assert sanitize_audio_filename("../../sub/dispatch#1%raw.wav", strict=False) == "dispatch#1%raw.wav"
+    assert sanitize_audio_filename("..\\evil\x00clip#2.MP3", strict=False) == "evilclip#2.MP3"
+    assert sanitize_audio_filename("../../..", strict=False) == ""
+    assert sanitize_audio_filename("..", strict=False) == ""
+
+    client, ingest_dir = upload_client
+    orig_get_settings = upload_route.get_settings
+
+    def _non_strict_settings():
+        s = orig_get_settings()
+        return SimpleNamespace(
+            ingest_dir=s.ingest_dir,
+            config=SimpleNamespace(
+                watchdog_client=s.config.watchdog_client,
+                storage=SimpleNamespace(sanitize_audio_filenames=False),
+            ),
+        )
+
+    monkeypatch.setattr(upload_route, "get_settings", _non_strict_settings)
+
+    r_keep = client.post(
+        "/api/upload/audio",
+        files={"file": ("../../talkgroup#12%unit.wav", b"audio-bytes", "audio/wav")},
+    )
+    assert r_keep.status_code == 200
+    assert r_keep.json()["filename"] == "talkgroup#12%unit.wav"
+    assert (ingest_dir / "queue" / "talkgroup#12%unit.wav").read_bytes() == b"audio-bytes"
+
+    # Dot-dot / traversal remains blocked even with strict sanitization disabled
+    r_bad = client.post(
+        "/api/upload/audio",
+        files={"file": ("../../..", b"bad", "audio/wav")},
+    )
+    assert r_bad.status_code == 400

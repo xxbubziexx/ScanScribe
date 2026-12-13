@@ -57,6 +57,8 @@ watchdog_client:
 storage:
   # Keep processed audio files for in-browser playback
   save_audio_for_playback: true
+  # Normalize filesystem/URL-unsafe characters, hidden dotfiles, reserved names, and long stems
+  sanitize_audio_filenames: true
   # Days to retain transcriptions and audio (0 = never auto-delete)
   retention_days: 30
   # Hour (0–23) to run daily cleanup
