@@ -516,3 +516,114 @@ def test_run_safe_migration_restores_backup_when_upgrade_fails_after_stamp(tmp_p
         assert rows == ["pre-stamp-data"]
     finally:
         conn.close()
+
+
+def test_get_db_migration_state_treats_empty_alembic_version_as_unstamped_legacy(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parent.parent
+    db_path = tmp_path / "empty_version.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE log_entries (id INTEGER PRIMARY KEY, filename TEXT, timestamp TEXT, transcript TEXT);")
+    conn.execute("CREATE TABLE chat_threads (id INTEGER PRIMARY KEY);")
+    conn.execute("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, thought TEXT, tool_calls TEXT);")
+    conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);")
+    conn.commit()
+    conn.close()
+
+    mig = db_backup.get_db_migration_state(db_path, repo_root)
+    assert mig["state"] == "unstamped_legacy"
+    assert mig["inferred_revision"] == "b7d41c9e2a15"
+
+
+def test_plain_alembic_upgrade_head_recovers_empty_alembic_version_v2_1_db(tmp_path: Path):
+    """Exact replica of v2.2.0 cmd_update() running plain `alembic upgrade head` against an empty alembic_version DB."""
+    repo_root = Path(__file__).resolve().parent.parent
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("model:\n  name: test\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["DB_PATH"] = str(db_path)
+    env["CONFIG_PATH"] = str(cfg_path)
+    setup_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "b7d41c9e2a15"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert setup_res.returncode == 0, f"setup failed: {setup_res.stderr}\n{setup_res.stdout}"
+
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO log_entries (filename, timestamp, transcript, talkgroup) VALUES (?, ?, ?, ?)",
+        ("angus_clip.mp3", "2026-12-13T12:00:00+00:00", "Unit 7 clear", "Fire"),
+    )
+    # Emulate empty alembic_version left behind by an earlier failed migration attempt
+    conn.execute("DELETE FROM alembic_version;")
+    conn.commit()
+    conn.close()
+
+    upg_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert upg_res.returncode == 0, f"alembic upgrade head failed: {upg_res.stderr}\n{upg_res.stdout}"
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        revs = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version;").fetchall()]
+        assert revs == ["d4f9a2b81c03"]
+
+        log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries);").fetchall()}
+        assert {"radio_id", "radio_alias", "system_name", "tgid", "frequency", "extra_metadata"}.issubset(log_cols)
+
+        span_cols = {r[1] for r in conn.execute("PRAGMA table_info(span_store);").fetchall()}
+        assert {"seq_label", "seq_score", "suppressed_by_noise"}.issubset(span_cols)
+
+        obs_cols = {r[1] for r in conn.execute("PRAGMA table_info(entity_observations);").fetchall()}
+        assert {"confidence", "start_char", "end_char"}.issubset(obs_cols)
+
+        rows = conn.execute("SELECT filename, transcript, talkgroup FROM log_entries;").fetchall()
+        assert rows == [("angus_clip.mp3", "Unit 7 clear", "Fire")]
+    finally:
+        conn.close()
+
+
+def test_plain_alembic_current_does_not_mutate_empty_alembic_version(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parent.parent
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("model:\n  name: test\n", encoding="utf-8")
+
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE log_entries (id INTEGER PRIMARY KEY, filename TEXT, timestamp TEXT, transcript TEXT);")
+    conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);")
+    conn.commit()
+    conn.close()
+
+    env = os.environ.copy()
+    env["DB_PATH"] = str(db_path)
+    env["CONFIG_PATH"] = str(cfg_path)
+    cur_res = subprocess.run(
+        [sys.executable, "-m", "alembic", "current"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cur_res.returncode == 0
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        revs = conn.execute("SELECT version_num FROM alembic_version;").fetchall()
+        assert revs == []
+    finally:
+        conn.close()

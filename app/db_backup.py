@@ -22,7 +22,12 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from typing import Any
+from typing import Any, Callable
+
+try:
+    from sqlalchemy import text as sa_text
+except ImportError:  # pragma: no cover - optional when running standalone before venv install
+    sa_text = None  # type: ignore[assignment]
 
 try:
     from alembic.config import Config as AlembicConfig
@@ -167,6 +172,64 @@ def _get_head_revisions(base_dir: Path) -> list[str]:
         return []
 
 
+def _infer_legacy_revision_from_schema(
+    tables: set[str],
+    get_cols: Callable[[str], set[str]],
+) -> str | None:
+    """Map an existing SQLite table/column snapshot to its historical Alembic revision."""
+    if "log_entries" not in tables:
+        return None
+
+    rev = "a95e5b291054"
+
+    if {"chat_threads", "chat_messages"}.issubset(tables):
+        rev = "a0c81eb53031"
+        if {"thought", "tool_calls"}.issubset(get_cols("chat_messages")):
+            rev = "b7d41c9e2a15"
+            if (
+                {"seq_label", "seq_score", "suppressed_by_noise"}.issubset(get_cols("span_store"))
+                and {"confidence", "start_char", "end_char"}.issubset(
+                    get_cols("entity_observations")
+                )
+            ):
+                rev = "c3e8f1a29b41"
+                if {
+                    "radio_id",
+                    "radio_alias",
+                    "system_name",
+                    "tgid",
+                    "frequency",
+                    "extra_metadata",
+                }.issubset(get_cols("log_entries")):
+                    rev = "d4f9a2b81c03"
+
+    return rev
+
+
+def infer_legacy_alembic_revision_from_connection(connection: Any) -> str | None:
+    """Infer the historical Alembic revision from an open SQLAlchemy Connection."""
+    if sa_text is None:
+        return None
+
+    tables = {
+        str(row[0])
+        for row in connection.execute(
+            sa_text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';")
+        ).fetchall()
+    }
+
+    def _cols(table_name: str) -> set[str]:
+        if table_name not in tables:
+            return set()
+        return {
+            str(row[1])
+            for row in connection.execute(sa_text(f'PRAGMA table_info("{table_name}");')).fetchall()
+            if len(row) > 1
+        }
+
+    return _infer_legacy_revision_from_schema(tables, _cols)
+
+
 def infer_legacy_alembic_revision(db_path: Path) -> str | None:
     """Infer the historical Alembic revision of an unstamped ScanScribe SQLite DB.
 
@@ -186,8 +249,6 @@ def infer_legacy_alembic_revision(db_path: Path) -> str | None:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
             ).fetchall()
         }
-        if "log_entries" not in tables:
-            return None
 
         def _cols(table_name: str) -> set[str]:
             if table_name not in tables:
@@ -198,30 +259,7 @@ def infer_legacy_alembic_revision(db_path: Path) -> str | None:
                 if len(row) > 1
             }
 
-        rev = "a95e5b291054"
-
-        if {"chat_threads", "chat_messages"}.issubset(tables):
-            rev = "a0c81eb53031"
-            if {"thought", "tool_calls"}.issubset(_cols("chat_messages")):
-                rev = "b7d41c9e2a15"
-                if (
-                    {"seq_label", "seq_score", "suppressed_by_noise"}.issubset(_cols("span_store"))
-                    and {"confidence", "start_char", "end_char"}.issubset(
-                        _cols("entity_observations")
-                    )
-                ):
-                    rev = "c3e8f1a29b41"
-                    if {
-                        "radio_id",
-                        "radio_alias",
-                        "system_name",
-                        "tgid",
-                        "frequency",
-                        "extra_metadata",
-                    }.issubset(_cols("log_entries")):
-                        rev = "d4f9a2b81c03"
-
-        return rev
+        return _infer_legacy_revision_from_schema(tables, _cols)
     except sqlite3.Error as exc:
         logger.warning("Could not fingerprint legacy SQLite schema for %s: %s", db_path, exc)
         return None
@@ -276,6 +314,16 @@ def get_db_migration_state(db_path: Path, base_dir: Path) -> dict[str, Any]:
     finally:
         if conn is not None:
             conn.close()
+
+    if not current_revisions:
+        inferred = infer_legacy_alembic_revision(db_path)
+        return {
+            "state": "unstamped_legacy",
+            "current_revisions": [],
+            "head_revisions": head_revisions,
+            "inferred_revision": inferred,
+            "table_count": len(tables),
+        }
 
     if head_revisions and set(current_revisions) == set(head_revisions):
         state = "up_to_date"
