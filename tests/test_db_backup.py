@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -355,3 +357,162 @@ def test_run_safe_migration_backs_up_pending_and_auto_restores_on_failure(tmp_pa
     assert _read_notes(db_path) == ["before-migration"]
     backups = db_backup.list_backups(base_dir=tmp_path, backup_root=db_path.parent / "backups")
     assert len(backups) == 1
+
+
+def test_infer_legacy_alembic_revision_fingerprints_all_versions(tmp_path: Path):
+    db_path = tmp_path / "legacy.db"
+    assert db_backup.infer_legacy_alembic_revision(db_path) is None
+
+    # Unrecognized schema (no log_entries) -> None
+    _init_wal_db(db_path, ["unrelated"])
+    assert db_backup.infer_legacy_alembic_revision(db_path) is None
+
+    # Base v2.0 schema (log_entries only) -> a95e5b291054
+    base_db = tmp_path / "rev_base.db"
+    c = sqlite3.connect(str(base_db))
+    c.execute("CREATE TABLE log_entries (id INTEGER PRIMARY KEY, filename TEXT, timestamp TEXT, transcript TEXT);")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "a95e5b291054"
+
+    # + chat_threads / chat_messages -> a0c81eb53031
+    c = sqlite3.connect(str(base_db))
+    c.execute("CREATE TABLE chat_threads (id INTEGER PRIMARY KEY);")
+    c.execute("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, thread_id INTEGER);")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "a0c81eb53031"
+
+    # + thought / tool_calls -> b7d41c9e2a15
+    c = sqlite3.connect(str(base_db))
+    c.execute("ALTER TABLE chat_messages ADD COLUMN thought TEXT;")
+    c.execute("ALTER TABLE chat_messages ADD COLUMN tool_calls TEXT;")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "b7d41c9e2a15"
+
+    # + ModernBERT columns -> c3e8f1a29b41
+    c = sqlite3.connect(str(base_db))
+    c.execute("CREATE TABLE span_store (id INTEGER PRIMARY KEY, seq_label TEXT, seq_score REAL, suppressed_by_noise INTEGER);")
+    c.execute("CREATE TABLE entity_observations (id INTEGER PRIMARY KEY, confidence REAL, start_char INTEGER, end_char INTEGER);")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "c3e8f1a29b41"
+
+    # + File metadata columns -> d4f9a2b81c03
+    c = sqlite3.connect(str(base_db))
+    for col in ("radio_id", "radio_alias", "system_name", "tgid", "frequency", "extra_metadata"):
+        c.execute(f"ALTER TABLE log_entries ADD COLUMN {col} TEXT;")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "d4f9a2b81c03"
+
+
+def test_run_safe_migration_stamps_and_upgrades_unstamped_v2_1_db(tmp_path: Path):
+    """End-to-end: unstamped v2.1.x DB gets backed up, stamped b7d41c9e2a15, and upgraded to head."""
+    repo_root = Path(__file__).resolve().parent.parent
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("model:\n  name: test\n", encoding="utf-8")
+
+    env = os.environ.copy()
+    env["DB_PATH"] = str(db_path)
+    env["CONFIG_PATH"] = str(cfg_path)
+    res = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "b7d41c9e2a15"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"setup alembic upgrade failed: {res.stderr}\n{res.stdout}"
+
+    # Insert an existing v2.1.x transmission row and remove alembic_version to replicate unstamped DB
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO log_entries (filename, timestamp, transcript, talkgroup) VALUES (?, ?, ?, ?)",
+        ("legacy_clip.mp3", "2026-12-01T12:00:00+00:00", "Unit 42 responding", "Dispatch"),
+    )
+    conn.execute("DROP TABLE alembic_version;")
+    conn.commit()
+    conn.close()
+
+    pre_state = db_backup.get_db_migration_state(db_path, repo_root)
+    assert pre_state["state"] == "unstamped_legacy"
+    assert pre_state["inferred_revision"] == "b7d41c9e2a15"
+
+    rc = db_backup.run_safe_migration(
+        reason="pre-migration",
+        base_dir=repo_root,
+        db_path=db_path,
+        config_path=cfg_path,
+        backup_root=db_path.parent / "backups",
+        python_executable=sys.executable,
+    )
+    assert rc == 0
+
+    backups = db_backup.list_backups(base_dir=repo_root, backup_root=db_path.parent / "backups")
+    assert len(backups) == 1
+
+    conn = sqlite3.connect(str(db_path))
+    try:
+        revs = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version;").fetchall()]
+        assert revs == ["d4f9a2b81c03"]
+
+        log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries);").fetchall()}
+        assert {"radio_id", "radio_alias", "system_name", "tgid", "frequency", "extra_metadata"}.issubset(log_cols)
+
+        span_cols = {r[1] for r in conn.execute("PRAGMA table_info(span_store);").fetchall()}
+        assert {"seq_label", "seq_score", "suppressed_by_noise"}.issubset(span_cols)
+
+        obs_cols = {r[1] for r in conn.execute("PRAGMA table_info(entity_observations);").fetchall()}
+        assert {"confidence", "start_char", "end_char"}.issubset(obs_cols)
+
+        rows = conn.execute("SELECT filename, transcript, talkgroup FROM log_entries;").fetchall()
+        assert rows == [("legacy_clip.mp3", "Unit 42 responding", "Dispatch")]
+    finally:
+        conn.close()
+
+
+def test_run_safe_migration_restores_backup_when_upgrade_fails_after_stamp(tmp_path: Path):
+    db_path = tmp_path / "data" / "scanscribe.db"
+    cfg_path = tmp_path / "config.yml"
+    cfg_path.write_text("keep: true\n", encoding="utf-8")
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(db_path))
+    c.execute("CREATE TABLE log_entries (id INTEGER PRIMARY KEY, body TEXT);")
+    c.execute("INSERT INTO log_entries (body) VALUES ('pre-stamp-data');")
+    c.commit()
+    c.close()
+
+    def fake_alembic(cmd, **kwargs):
+        if "stamp" in cmd:
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);")
+            conn.execute("INSERT INTO alembic_version (version_num) VALUES ('a95e5b291054');")
+            conn.commit()
+            conn.close()
+            return SimpleNamespace(returncode=0)
+        # Fail during upgrade after mutating DB
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("DELETE FROM log_entries;")
+        conn.commit()
+        conn.close()
+        return SimpleNamespace(returncode=1)
+
+    with patch.object(db_backup, "_get_head_revisions", return_value=["d4f9a2b81c03"]), \
+         patch("subprocess.run", side_effect=fake_alembic):
+        rc = db_backup.run_safe_migration(base_dir=tmp_path, db_path=db_path, config_path=cfg_path)
+
+    assert rc == 1
+    conn = sqlite3.connect(str(db_path))
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()}
+        assert "alembic_version" not in tables
+        rows = [r[0] for r in conn.execute("SELECT body FROM log_entries;").fetchall()]
+        assert rows == ["pre-stamp-data"]
+    finally:
+        conn.close()

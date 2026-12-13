@@ -401,3 +401,81 @@ def test_cmd_restore_blocks_while_running_and_succeeds_when_stopped(tmp_path: Pa
     assert [r[0] for r in c.execute("SELECT val FROM items;").fetchall()] == ["v1"]
     c.close()
     assert files["cfg"].read_text(encoding="utf-8") == "v: 1\n"
+
+
+def test_cmd_update_stamps_and_upgrades_unstamped_legacy_scanscribe_db(tmp_path: Path, monkeypatch):
+    files = _setup_fake_install(tmp_path)
+    monkeypatch.setattr(sc, "BASE_DIR", tmp_path)
+
+    # Replace synthetic DB with an unstamped v2.1.x ScanScribe schema (no alembic_version)
+    c = sqlite3.connect(str(files["db"]))
+    c.execute("CREATE TABLE log_entries (id INTEGER PRIMARY KEY, filename TEXT, timestamp TEXT, transcript TEXT);")
+    c.execute("CREATE TABLE chat_threads (id INTEGER PRIMARY KEY);")
+    c.execute("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, thought TEXT, tool_calls TEXT);")
+    c.commit()
+    c.close()
+
+    args = MagicMock()
+    args.branch = "main"
+    args.port = 8000
+    args.force = False
+    args.yes = True
+    args.restart = False
+    args.no_backup = False
+    args.keep_backups = 5
+
+    run_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        run_cmds.append(cmd)
+        return MagicMock(returncode=0)
+
+    with patch("subprocess.run", side_effect=fake_run), \
+         patch("subprocess.check_output", side_effect=[
+             "1111111\n",
+             "2222222\n",
+             "1111111000000000\n",
+             "",
+         ]), \
+         patch.object(sc, "_get_stored_pid", return_value=(None, 8000)), \
+         patch.object(sc, "_find_pid_listening_on_port", return_value=None), \
+         patch.object(sc, "_check_health", return_value=False), \
+         patch.object(sc, "_is_pid_running", return_value=False):
+        rc = sc.cmd_update(args)
+
+    assert rc == 0
+    stamp_cmds = [c for c in run_cmds if "stamp" in c]
+    upgrade_cmds = [c for c in run_cmds if "upgrade" in c]
+    assert stamp_cmds == [[str(Path(stamp_cmds[0][0])), "-m", "alembic", "stamp", "b7d41c9e2a15"]]
+    assert upgrade_cmds == [[str(Path(upgrade_cmds[0][0])), "-m", "alembic", "upgrade", "head"]]
+    assert run_cmds.index(stamp_cmds[0]) < run_cmds.index(upgrade_cmds[0])
+
+
+def test_cmd_start_aborts_if_pending_startup_migration_fails(tmp_path: Path, monkeypatch):
+    _setup_fake_install(tmp_path)
+    monkeypatch.setattr(sc, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(sc, "LOG_DIR", tmp_path / "logs")
+
+    args = MagicMock()
+    args.port = 8000
+    args.host = "127.0.0.1"
+    args.silent = True
+    args.foreground = False
+    args.no_update_check = True
+
+    with patch.object(sc, "systemd_manages_service", return_value=False), \
+         patch.object(sc, "_get_stored_pid", return_value=(None, 8000)), \
+         patch.object(db_backup, "get_db_migration_state", return_value={
+             "state": "unstamped_legacy",
+             "current_revisions": [],
+             "head_revisions": ["d4f9a2b81c03"],
+             "inferred_revision": "b7d41c9e2a15",
+             "table_count": 5,
+         }), \
+         patch.object(db_backup, "run_safe_migration", return_value=1) as mock_mig, \
+         patch("subprocess.Popen") as mock_popen:
+        rc = sc.cmd_start(args)
+
+    assert rc == 1
+    mock_mig.assert_called_once()
+    mock_popen.assert_not_called()

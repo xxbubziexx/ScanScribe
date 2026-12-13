@@ -424,9 +424,15 @@ class QueueProcessor:
             result = await asyncio.to_thread(self.engine.transcribe, audio_path)
             
             if not result:
-                logger.error(f"❌ Transcription failed for {filename}")
+                engine_error = getattr(self.engine, "last_error", None)
+                if isinstance(engine_error, str) and engine_error.strip():
+                    detail = engine_error.strip()
+                    logger.error(f"❌ Transcription failed for {filename}: {detail}")
+                    self.last_failure_error = f"{filename}: {detail}"[:250]
+                else:
+                    logger.error(f"❌ Transcription failed for {filename}")
+                    self.last_failure_error = f"Transcription returned empty for {filename}"
                 self.consecutive_failures += 1
-                self.last_failure_error = f"Transcription returned empty for {filename}"
                 file_handled = True
                 await self._handle_failed_file(audio_path, filename)
                 return

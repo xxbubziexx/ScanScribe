@@ -61,6 +61,7 @@ class TranscriptionEngine:
         self.model = None
         self.processor = None
         self.device = None
+        self.last_error: Optional[str] = None
         self.model_name = self.config.model.name
         self.model_path = Path(self.config.model.path) / self.model_name
         self._vad_model = None  # Lazy-loaded Silero VAD
@@ -148,6 +149,7 @@ class TranscriptionEngine:
     def load_model(self):
         """Load Whisper model at startup (CPU or GPU)."""
         start_time = time.time()
+        self.last_error = None
         
         # Determine device
         device_config = self.config.model.device.lower()
@@ -296,6 +298,7 @@ class TranscriptionEngine:
             return True
             
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"[:300]
             logger.error(f"❌ Failed to load model: {e}")
             return False
     
@@ -309,7 +312,9 @@ class TranscriptionEngine:
         Returns:
             Dict with transcript, confidence, language, processing_time
         """
+        self.last_error = None
         if not self.model or not self.processor:
+            self.last_error = "Whisper model not loaded"
             logger.error("❌ Model not loaded")
             return None
 
@@ -401,46 +406,29 @@ class TranscriptionEngine:
             chunk_length_samples = CHUNK_LENGTH_S * sr
             stride_length_samples = STRIDE_LENGTH_S * sr
             audio_len = len(audio)
-            
-            # English-only vs multilingual decoder setup
-            if getattr(self, "is_english_only", False) or getattr(self.model.config, "vocab_size", 51865) == 51864:
-                forced_decoder_ids = None
-            else:
-                try:
-                    forced_decoder_ids = self.processor.get_decoder_prompt_ids(
-                        language="en",
-                        task="transcribe"
-                    )
-                except Exception as err:
-                    logger.debug("get_decoder_prompt_ids skipped: %s", err)
-                    forced_decoder_ids = None
-            
+
             logger.info("🔄 Transcribing (en)...")
-            
+
             with torch.inference_mode():
                 if audio_len <= chunk_length_samples:
-                    transcript, confidence = self._transcribe_chunk(
-                        audio, forced_decoder_ids
-                    )
+                    transcript, confidence = self._transcribe_chunk(audio)
                 else:
-                    num_chunks = int(np.ceil((audio_len - chunk_length_samples) / 
+                    num_chunks = int(np.ceil((audio_len - chunk_length_samples) /
                                             (chunk_length_samples - stride_length_samples))) + 1
                     logger.info(f"📊 Processing {num_chunks} chunks...")
-                    
+
                     transcripts = []
                     confidences = []
-                    
+
                     for i in range(num_chunks):
                         start_sample = i * (chunk_length_samples - stride_length_samples)
                         end_sample = min(start_sample + chunk_length_samples, len(audio))
                         chunk = audio[start_sample:end_sample]
-                        
+
                         if len(chunk) < sr:
                             continue
-                        
-                        chunk_text, chunk_conf = self._transcribe_chunk(
-                            chunk, forced_decoder_ids
-                        )
+
+                        chunk_text, chunk_conf = self._transcribe_chunk(chunk)
                         
                         if chunk_text:
                             transcripts.append(chunk_text)
@@ -470,6 +458,7 @@ class TranscriptionEngine:
             return out
             
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"[:300]
             if hasattr(e, "__traceback__") and e.__traceback__:
                 traceback.clear_frames(e.__traceback__)
             if speech_only_audio_path is not None:
@@ -538,8 +527,21 @@ class TranscriptionEngine:
             "return_dict_in_generate": True,
             "output_scores": True,
         }
-        if forced_decoder_ids is not None:
-            gen_kwargs["forced_decoder_ids"] = forced_decoder_ids
+        # transformers>=5.0 rejects `forced_decoder_ids` as an unused model_kwarg;
+        # pass `language`/`task` only for multilingual checkpoints that define lang_to_id/task_to_id.
+        model_cfg = getattr(self.model, "config", None)
+        gen_cfg = getattr(self.model, "generation_config", None)
+        is_english_only = (
+            bool(getattr(self, "is_english_only", False))
+            or getattr(model_cfg, "vocab_size", 51865) == 51864
+            or getattr(gen_cfg, "is_multilingual", None) is False
+        )
+        if not is_english_only and gen_cfg is not None:
+            if isinstance(getattr(gen_cfg, "lang_to_id", None), dict) and isinstance(
+                getattr(gen_cfg, "task_to_id", None), dict
+            ):
+                gen_kwargs["language"] = "en"
+                gen_kwargs["task"] = "transcribe"
         return gen_kwargs
 
     def _transcribe_chunk(self, audio_chunk: np.ndarray, forced_decoder_ids=None,

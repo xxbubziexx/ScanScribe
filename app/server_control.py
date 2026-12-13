@@ -300,6 +300,31 @@ def cmd_start(args):
             print(f"[!] ScanScribe is already running (PID: {existing_pid}) at http://localhost:{existing_port}")
         return 0
 
+    paths = db_backup.resolve_install_paths(BASE_DIR)
+    try:
+        startup_mig = db_backup.get_db_migration_state(paths["db_path"], BASE_DIR)
+    except db_backup.BackupError as exc:
+        print(f"[X] Could not inspect database migration state: {exc}", file=sys.stderr)
+        return 1
+
+    if startup_mig["state"] == "pending" or (
+        startup_mig["state"] == "unstamped_legacy" and startup_mig.get("inferred_revision")
+    ):
+        mig_rc = db_backup.run_safe_migration(
+            reason="pre-startup",
+            base_dir=BASE_DIR,
+            db_path=paths["db_path"],
+            config_path=paths["config_path"],
+            env_path=paths["env_path"],
+            python_executable=_resolve_python_executable(),
+        )
+        if mig_rc != 0:
+            print(
+                "[X] Automatic database migration failed; aborting startup to protect data integrity.",
+                file=sys.stderr,
+            )
+            return 1
+
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
     if foreground:
@@ -1118,7 +1143,9 @@ def cmd_update(args) -> int:
 
             if local_sha == remote_sha and not force:
                 print(f"[✓] ScanScribe is already up to date ({local_sha} on {branch}).")
-                if mig_state["state"] == "pending":
+                if mig_state["state"] == "pending" or (
+                    mig_state["state"] == "unstamped_legacy" and mig_state.get("inferred_revision")
+                ):
                     if not _ensure_pre_update_backup(commit_sha=local_sha):
                         return 1
             else:
@@ -1214,22 +1241,50 @@ def cmd_update(args) -> int:
     except db_backup.BackupError:
         post_mig_state = mig_state
 
-    if post_mig_state["state"] == "unstamped_legacy":
-        head_str = post_mig_state["head_revisions"][0] if post_mig_state["head_revisions"] else "<current-head>"
-        print(
-            "[!] Database has existing tables without an alembic_version table (unstamped legacy schema).\n"
-            "[!] Skipping automatic 'alembic upgrade head' to avoid colliding with existing tables.\n"
-            f"[!] Back up {paths['db_path']} and run: python -m alembic stamp {head_str}"
+    mig_env = os.environ.copy()
+    mig_env["DB_PATH"] = str(paths["db_path"])
+    mig_env["CONFIG_PATH"] = str(paths["config_path"])
+
+    def _run_update_alembic() -> None:
+        inferred_rev = (
+            post_mig_state.get("inferred_revision")
+            if post_mig_state["state"] == "unstamped_legacy"
+            else None
         )
-    else:
-        print(f"[*] Running database migrations (alembic upgrade head)...")
-        try:
+        if inferred_rev:
+            print(
+                f"[*] Unstamped legacy ScanScribe database detected (inferred revision: {inferred_rev}). "
+                f"Stamping '{inferred_rev}'..."
+            )
             subprocess.run(
-                [str(venv_python), "-m", "alembic", "upgrade", "head"],
+                [str(venv_python), "-m", "alembic", "stamp", inferred_rev],
                 cwd=str(BASE_DIR),
+                env=mig_env,
                 check=True,
             )
-            print("[✓] Database schema is up to date.")
+        print("[*] Running database migrations (alembic upgrade head)...")
+        subprocess.run(
+            [str(venv_python), "-m", "alembic", "upgrade", "head"],
+            cwd=str(BASE_DIR),
+            env=mig_env,
+            check=True,
+        )
+        print("[✓] Database schema is up to date.")
+
+    if post_mig_state["state"] == "unstamped_legacy" and not post_mig_state.get("inferred_revision"):
+        print(
+            "[!] Database has existing tables without an alembic_version table and does not match "
+            "a known ScanScribe schema.\n"
+            "[!] Skipping automatic 'alembic upgrade head' to avoid colliding with existing tables.\n"
+            f"[!] Back up {paths['db_path']} and inspect schema revisions manually before running Alembic."
+        )
+    else:
+        if post_mig_state["state"] == "unstamped_legacy" and not _ensure_pre_update_backup(
+            commit_sha=pre_update_sha
+        ):
+            return 1
+        try:
+            _run_update_alembic()
         except (subprocess.CalledProcessError, OSError) as exc:
             print(f"[X] Database migration failed: {exc}", file=sys.stderr)
             if snapshot is not None:

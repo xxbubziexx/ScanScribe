@@ -167,6 +167,69 @@ def _get_head_revisions(base_dir: Path) -> list[str]:
         return []
 
 
+def infer_legacy_alembic_revision(db_path: Path) -> str | None:
+    """Infer the historical Alembic revision of an unstamped ScanScribe SQLite DB.
+
+    Inspects table and column presence read-only without mutating the DB.
+    Returns ``None`` if the database does not exist or does not look like a
+    ScanScribe schema (e.g. lacks ``log_entries``).
+    """
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return None
+
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=15.0)
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
+            ).fetchall()
+        }
+        if "log_entries" not in tables:
+            return None
+
+        def _cols(table_name: str) -> set[str]:
+            if table_name not in tables:
+                return set()
+            return {
+                str(row[1])
+                for row in conn.execute(f'PRAGMA table_info("{table_name}");').fetchall()
+                if len(row) > 1
+            }
+
+        rev = "a95e5b291054"
+
+        if {"chat_threads", "chat_messages"}.issubset(tables):
+            rev = "a0c81eb53031"
+            if {"thought", "tool_calls"}.issubset(_cols("chat_messages")):
+                rev = "b7d41c9e2a15"
+                if (
+                    {"seq_label", "seq_score", "suppressed_by_noise"}.issubset(_cols("span_store"))
+                    and {"confidence", "start_char", "end_char"}.issubset(
+                        _cols("entity_observations")
+                    )
+                ):
+                    rev = "c3e8f1a29b41"
+                    if {
+                        "radio_id",
+                        "radio_alias",
+                        "system_name",
+                        "tgid",
+                        "frequency",
+                        "extra_metadata",
+                    }.issubset(_cols("log_entries")):
+                        rev = "d4f9a2b81c03"
+
+        return rev
+    except sqlite3.Error as exc:
+        logger.warning("Could not fingerprint legacy SQLite schema for %s: %s", db_path, exc)
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def get_db_migration_state(db_path: Path, base_dir: Path) -> dict[str, Any]:
     """Inspect SQLite schema and Alembic version state without modifying the DB."""
     head_revisions = _get_head_revisions(base_dir)
@@ -175,6 +238,7 @@ def get_db_migration_state(db_path: Path, base_dir: Path) -> dict[str, Any]:
             "state": "no_db",
             "current_revisions": [],
             "head_revisions": head_revisions,
+            "inferred_revision": None,
             "table_count": 0,
         }
 
@@ -191,14 +255,17 @@ def get_db_migration_state(db_path: Path, base_dir: Path) -> dict[str, Any]:
                 "state": "no_db",
                 "current_revisions": [],
                 "head_revisions": head_revisions,
+                "inferred_revision": None,
                 "table_count": 0,
             }
 
         if "alembic_version" not in tables:
+            inferred = infer_legacy_alembic_revision(db_path)
             return {
                 "state": "unstamped_legacy",
                 "current_revisions": [],
                 "head_revisions": head_revisions,
+                "inferred_revision": inferred,
                 "table_count": len(tables),
             }
 
@@ -219,6 +286,7 @@ def get_db_migration_state(db_path: Path, base_dir: Path) -> dict[str, Any]:
         "state": state,
         "current_revisions": current_revisions,
         "head_revisions": head_revisions,
+        "inferred_revision": None,
         "table_count": len(tables),
     }
 
@@ -592,23 +660,95 @@ def run_safe_migration(
         print(f"[X] Could not inspect database migration state: {exc}", file=sys.stderr)
         return 1
 
+    def _restore_on_migration_failure(bak_snapshot: dict[str, Any] | None) -> None:
+        if bak_snapshot is None:
+            return
+        print(
+            f"[*] Failsafe: restoring database from {bak_snapshot['snapshot_dir']}...",
+            file=sys.stderr,
+        )
+        try:
+            restore_backup(
+                snapshot=bak_snapshot["snapshot_dir"],
+                restore_db=True,
+                restore_config=False,
+                restore_env=False,
+                base_dir=resolved_base,
+                db_path=resolved_db,
+                config_path=resolved_cfg,
+                env_path=resolved_env,
+                backup_root=resolved_root,
+            )
+            print("[✓] Database restored cleanly to pre-migration state.", file=sys.stderr)
+        except RestoreError as exc:
+            print(f"[X] CRITICAL: Failsafe database restore failed: {exc}", file=sys.stderr)
+
     state = mig["state"]
     if state == "up_to_date":
         heads = ", ".join(mig["head_revisions"]) or "head"
         print(f"[✓] Database schema is already at head ({heads}); skipping migration backup.")
         return 0
 
-    if state == "unstamped_legacy":
-        head_str = mig["head_revisions"][0] if mig["head_revisions"] else "<current-head>"
-        print(
-            "[!] Database has existing tables without an alembic_version table (unstamped legacy schema).\n"
-            "[!] Skipping automatic 'alembic upgrade head' to avoid colliding with existing tables.\n"
-            f"[!] Back up {resolved_db} and run: python -m alembic stamp {head_str}"
-        )
-        return 0
+    py_exe = python_executable or sys.executable
+    env = os.environ.copy()
+    env["DB_PATH"] = str(resolved_db)
+    env["CONFIG_PATH"] = str(resolved_cfg)
 
     snapshot: dict[str, Any] | None = None
-    if state == "pending":
+    if state == "unstamped_legacy":
+        inferred_rev = mig.get("inferred_revision")
+        if not inferred_rev:
+            print(
+                "[!] Database has existing tables without an alembic_version table and does not match "
+                "a known ScanScribe schema.\n"
+                "[!] Skipping automatic 'alembic upgrade head' to avoid colliding with existing tables.\n"
+                f"[!] Back up {resolved_db} and inspect schema revisions manually before running Alembic."
+            )
+            return 0
+
+        print(
+            f"[*] Unstamped legacy ScanScribe database detected (inferred revision: {inferred_rev}). "
+            "Creating pre-migration backup..."
+        )
+        try:
+            snapshot = create_backup(
+                reason=reason,
+                base_dir=resolved_base,
+                db_path=resolved_db,
+                config_path=resolved_cfg,
+                env_path=resolved_env,
+                backup_root=resolved_root,
+                keep=keep,
+            )
+        except BackupError as exc:
+            print(f"[X] Pre-migration backup failed; aborting migration: {exc}", file=sys.stderr)
+            return 1
+        if snapshot is not None:
+            print(f"[✓] Backup created: {snapshot['snapshot_dir']}")
+
+        print(f"[*] Stamping database revision '{inferred_rev}'...")
+        try:
+            stamp_result = subprocess.run(
+                [py_exe, "-m", "alembic", "stamp", inferred_rev],
+                cwd=str(resolved_base),
+                env=env,
+                check=False,
+            )
+        except OSError as exc:
+            print(f"[X] Failed to launch Alembic stamp: {exc}", file=sys.stderr)
+            stamp_result = None
+
+        if stamp_result is None or stamp_result.returncode != 0:
+            rc = stamp_result.returncode if stamp_result is not None else 1
+            print(f"[X] Alembic stamp failed (exit code {rc}).", file=sys.stderr)
+            _restore_on_migration_failure(snapshot)
+            return 1
+
+        if mig["head_revisions"] == [inferred_rev]:
+            print(f"[✓] Legacy database stamped cleanly at head ({inferred_rev}).")
+            return 0
+
+    elif state == "pending":
         print(
             f"[*] Pending database migration detected ({mig['current_revisions']} -> {mig['head_revisions']}). "
             "Creating pre-migration backup..."
@@ -629,11 +769,6 @@ def run_safe_migration(
         if snapshot is not None:
             print(f"[✓] Backup created: {snapshot['snapshot_dir']}")
 
-    py_exe = python_executable or sys.executable
-    env = os.environ.copy()
-    env["DB_PATH"] = str(resolved_db)
-    env["CONFIG_PATH"] = str(resolved_cfg)
-
     print("[*] Applying database migrations (alembic upgrade head)...")
     try:
         result = subprocess.run(
@@ -652,25 +787,7 @@ def run_safe_migration(
 
     rc = result.returncode if result is not None else 1
     print(f"[X] Database migration failed (exit code {rc}).", file=sys.stderr)
-
-    if snapshot is not None:
-        print(f"[*] Failsafe: restoring database from {snapshot['snapshot_dir']}...", file=sys.stderr)
-        try:
-            restore_backup(
-                snapshot=snapshot["snapshot_dir"],
-                restore_db=True,
-                restore_config=False,
-                restore_env=False,
-                base_dir=resolved_base,
-                db_path=resolved_db,
-                config_path=resolved_cfg,
-                env_path=resolved_env,
-                backup_root=resolved_root,
-            )
-            print("[✓] Database restored cleanly to pre-migration state.", file=sys.stderr)
-        except RestoreError as exc:
-            print(f"[X] CRITICAL: Failsafe database restore failed: {exc}", file=sys.stderr)
-
+    _restore_on_migration_failure(snapshot)
     return 1
 
 
