@@ -15,7 +15,7 @@ from ..config import get_settings
 from ..database import SessionLocal, LogsSessionLocal, EventsSessionLocal
 from ..models.log_entry import LogEntry
 from ..utils.audio_file_ops import safe_async_unlink
-from ..utils.audio_paths import NOT_SAVED, shard_target
+from ..utils.audio_paths import NOT_SAVED, unique_shard_target
 from .metadata_engine import extract_file_metadata
 from .transcription_engine import get_engine
 from .websocket import websocket_manager
@@ -442,16 +442,18 @@ class QueueProcessor:
             # Determine audio storage path
             save_audio = self.config.storage.save_audio_for_playback
             speech_only_path = result.get("speech_only_audio_path")
+            persisted_filename = filename
             if speech_only_path and Path(speech_only_path).exists():
                 # VAD wrote speech-only WAV; use it instead of original
                 if save_audio:
                     stored_name = audio_path.stem + ".wav"
-                    audio_dest, audio_path_stored = shard_target(
+                    audio_dest, audio_path_stored = unique_shard_target(
                         self.audio_storage, log_date, stored_name
                     )
                     await asyncio.to_thread(audio_dest.parent.mkdir, parents=True, exist_ok=True)
                     await asyncio.to_thread(shutil.move, speech_only_path, str(audio_dest))
                     file_size = audio_dest.stat().st_size
+                    persisted_filename = audio_dest.name
                     logger.info(f"💾 Speech-only WAV saved: {audio_path_stored}")
                 else:
                     await safe_async_unlink(speech_only_path)
@@ -460,12 +462,13 @@ class QueueProcessor:
                 file_handled = True
             elif save_audio:
                 # Move original into its date directory
-                audio_dest, audio_path_stored = shard_target(
+                audio_dest, audio_path_stored = unique_shard_target(
                     self.audio_storage, log_date, filename
                 )
                 await asyncio.to_thread(audio_dest.parent.mkdir, parents=True, exist_ok=True)
                 await asyncio.to_thread(shutil.move, str(audio_path), str(audio_dest))
                 file_handled = True
+                persisted_filename = audio_dest.name
                 logger.info(f"💾 Audio saved: {audio_path_stored}")
             else:
                 await safe_async_unlink(audio_path)
@@ -475,7 +478,7 @@ class QueueProcessor:
             
             # Save to database
             log_entry = LogEntry(
-                filename=filename,
+                filename=persisted_filename,
                 timestamp=timestamp,
                 log_date=log_date,
                 duration=result["duration"],
@@ -528,7 +531,7 @@ class QueueProcessor:
                 "type": "transcription",
                 "data": {
                     "id": log_entry.id,
-                    "filename": filename,
+                    "filename": persisted_filename,
                     "transcript": result["transcript"],
                     "talkgroup": talkgroup,
                     "radio_id": db_meta.get("radio_id"),

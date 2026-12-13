@@ -21,7 +21,7 @@ import logging
 import os
 import re
 import urllib.parse
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,56 @@ STORAGE_PREFIX = "audio_storage/"
 NOT_SAVED = "file not saved"
 
 _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_UNSAFE_CHARS_RE = re.compile(r'[<>:"|?*#%]')
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def sanitize_audio_filename(raw_name: str, *, max_stem_length: int = 180) -> str:
+    """Sanitize a raw audio filename into a safe single-component basename.
+
+    Extracts the basename across both POSIX and Windows separators, strips ASCII
+    control characters, replaces filesystem/URL-unsafe characters (``<>:"|?*#%``)
+    with ``_`` while preserving recorder metadata delimiters (``_``, ``-``,
+    ``.``, spaces, ``()``, ``[]``), lowercases the suffix, strips leading/trailing
+    dots and spaces from the stem, prefixes Windows reserved device names with
+    ``_``, and clamps the stem to ``max_stem_length``. Returns ``""`` when no
+    valid stem remains.
+    """
+    if not raw_name or max_stem_length <= 0:
+        return ""
+
+    # Fold backslashes before basename extraction so Windows paths are stripped on Linux too.
+    normalized = str(raw_name).replace("\\", "/")
+    basename = PurePosixPath(normalized).name
+    if not basename:
+        return ""
+
+    cleaned = _CONTROL_CHARS_RE.sub("", basename)
+    cleaned = _UNSAFE_CHARS_RE.sub("_", cleaned).strip().rstrip(". ")
+    if not cleaned:
+        return ""
+
+    parsed = PurePosixPath(cleaned)
+    stem = parsed.stem.strip(". ")
+    suffix = parsed.suffix.lower()
+
+    if not stem:
+        return ""
+
+    if len(stem) > max_stem_length:
+        stem = stem[:max_stem_length].rstrip(". ")
+        if not stem:
+            return ""
+
+    if stem.upper() in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"
+
+    return f"{stem}{suffix}"
 
 
 def is_saved(stored: Optional[str]) -> bool:
@@ -78,10 +128,41 @@ def shard_target(
     flat equivalent when ``log_date`` is missing or malformed. The caller is
     responsible for creating the parent directory.
     """
-    safe_name = Path(str(filename).replace("\\", "/")).name
+    safe_name = sanitize_audio_filename(filename)
+    if not safe_name:
+        raise ValueError(f"Invalid audio filename after sanitization: {filename!r}")
     parts = shard_parts(log_date)
     relative = Path(*parts) / safe_name if parts else Path(safe_name)
     return Path(output_dir) / relative, STORAGE_PREFIX + relative.as_posix()
+
+
+def unique_shard_target(
+    output_dir: Path,
+    log_date: Optional[str],
+    filename: str,
+) -> Tuple[Path, str]:
+    """Return a non-colliding ``shard_target`` destination and ``audio_path``.
+
+    Appends ``_1``, ``_2``, ... before the extension if the destination path
+    already exists so two uploads that normalize to the same filename on the
+    same day never overwrite each other.
+    """
+    dest, stored = shard_target(output_dir, log_date, filename)
+    if not dest.exists():
+        return dest, stored
+
+    stem = dest.stem
+    suffix = dest.suffix
+    parts = shard_parts(log_date)
+    root = Path(output_dir)
+    counter = 1
+    while True:
+        candidate_name = f"{stem}_{counter}{suffix}"
+        relative = Path(*parts) / candidate_name if parts else Path(candidate_name)
+        candidate_dest = root / relative
+        if not candidate_dest.exists():
+            return candidate_dest, STORAGE_PREFIX + relative.as_posix()
+        counter += 1
 
 
 def resolve_audio_file(stored: Optional[str], output_dir: Path) -> Optional[Path]:
