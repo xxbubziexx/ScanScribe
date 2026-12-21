@@ -1,6 +1,6 @@
 # ScanScribe Configuration
-# Copy to config.yml and edit before starting.
-# Restart the container to apply changes.
+# Copy to config.yml and adjust for your station before starting.
+# Restart ScanScribe (or the Docker container) to apply config changes.
 #
 # First-time admin setup:
 #   No default credentials are seeded. Open the web UI and complete first-run setup
@@ -8,226 +8,275 @@
 
 # ==================== AUTHENTICATION ====================
 auth:
-  # Keep false so public registration closes automatically after the first admin claims the install.
-  # Set true only if you intentionally want visitors to self-register non-admin accounts.
+  # Keep false so public registration closes automatically after the first admin
+  # claims the install. Set true only to allow visitors to self-register viewer accounts.
   allow_public_registration: false
 
 # ==================== MODEL SETTINGS ====================
 model:
-  # Whisper model folder name:
+  # Whisper model folder name or Hugging Face repo ID:
   #   - scanscribe-public-safety-radio-v1.0.0 (xxbubziexx/scanscribe-public-safety-radio-v1.0.0, default)
   #   - whisper-small.en-police-radio         (sepiaapps/whisper-small.en-police-radio)
   #   - whisper-small.en                      (openai/whisper-small.en)
   name: scanscribe-public-safety-radio-v1.0.0
-  # Model directory path (/app/models in Docker, or local ./models path in native mode)
+  # Directory holding local model weights (/app/models in Docker, or ./models in native mode).
   path: /app/models
-  # Parallel transcription worker threads (0 = all CPU cores)
+  # Parallel transcription worker threads (0 = use all detected CPU cores).
   workers: 4
-  # Device: cpu or cuda (GPU requires NVIDIA CUDA runtime)
+  # Inference device: cpu or cuda (cuda requires NVIDIA GPU + CUDA runtime).
   device: cpu
 
 # ==================== WATCHER SETTINGS ====================
 watcher:
-  # Auto-start transcription engine on startup
+  # Automatically start watching ingest/ and processing audio when the server boots.
   auto_start: true
 
 # ==================== WATCHDOG CLIENT SETTINGS ====================
-# Fetched by the scanscribe_client at runtime.
-# The client handles file monitoring, stability checking, and rejection.
+# Served to the remote ScanScribe Uploader Client at runtime.
+# Controls file stability checks, pre-upload filters, and local cleanup.
 watchdog_client:
   stability:
-    # How often to poll file size (ms). Lower = faster detection.
+    # Interval between file-size polls in milliseconds (lower = faster detection).
     filesize_check_ms: 600
-    # File must be stable for this long before uploading (ms).
+    # Duration a file's size must remain unchanged before uploading (milliseconds).
     stability_window_ms: 800
   rejection:
     size:
+      # Skip uploading files smaller than min_kb when enabled.
       enabled: false
+      # Minimum audio file size in kilobytes.
       min_kb: 100
     duration:
+      # Skip uploading transmissions shorter than min_seconds when enabled.
       enabled: true
+      # Minimum audio duration in seconds (helps drop squelch tails/kerchunks).
       min_seconds: 2.5
+  # Audio file extensions monitored by the uploader client.
   extensions:
     - .wav
     - .mp3
-  # Delete local file after successful upload
+  # Delete the local source file after the server confirms successful upload.
   delete_after_upload: true
 
 # ==================== STORAGE & RETENTION ====================
 storage:
-  # Keep processed audio files for in-browser playback
+  # Keep processed audio files under audio_storage/YYYY/MM/DD/ for in-browser playback.
   save_audio_for_playback: true
-  # Normalize filesystem/URL-unsafe characters, hidden dotfiles, reserved names, and long stems
+  # Normalize unsafe chars, dotfiles, Windows reserved names, and long stems on ingest/upload.
+  # Path-traversal and control-character hardening always stay active even when false.
   sanitize_audio_filenames: true
-  # Days to retain transcriptions and audio (0 = never auto-delete)
+  # Days to retain transmissions, dependent rows, and audio (0 = keep forever).
   retention_days: 30
-  # Hour (0–23) to run daily cleanup
+  # Local hour of day (0-23) to run the daily retention cleanup job.
   cleanup_hour: 3
 
 # ==================== TRANSCRIPTION SETTINGS ====================
-# English-only transcription.
+# Whisper decoding, Silero VAD gating, and silence-removal settings.
 transcription:
+  # Beam search width (higher improves accuracy on noisy radio audio at extra compute/VRAM cost).
   beam_size: 10
+  # Enable Silero Voice Activity Detection before Whisper inference.
   vad_enabled: true
+  # Speech probability threshold for Silero VAD (0.0-1.0; higher is stricter).
   vad_threshold: 0.5
+  # Milliseconds of padding kept around each detected Silero speech segment.
   vad_speech_pad_ms: 150
+  # Discard detected speech segments shorter than this duration (milliseconds).
   vad_min_speech_duration_ms: 100
-  # chunking mode: speech = keep VAD segments only | silence = remove silence below noise floor
+  # Trimming mode when vad_chunking_enabled is true:
+  #   speech  = keep only detected Silero VAD speech segments
+  #   silence = cut only stretches below silence_threshold (preserves everything above noise floor)
   vad_chunking_mode: silence
+  # When true, trim audio using vad_chunking_mode; when false, use VAD purely as a pass/reject gate.
   vad_chunking_enabled: true
-  # Save trimmed audio to storage instead of original
+  # When true and audio is trimmed, store the trimmed WAV instead of the original recording.
   vad_save_speech_only: true
+  # Extra padding in seconds added around each VAD segment in speech mode.
   vad_segment_pad_s: 0.5
-  # Silence-removal tuning (vad_chunking_mode: silence)
-  silence_threshold: 0.006   # RMS below this = silence (tune to your noise floor: 0.01–0.03)
+  # RMS amplitude below which audio is treated as silence (0.006-0.03 typical; tune to noise floor).
+  silence_threshold: 0.006
+  # Minimum duration of silence required before removing a gap (seconds).
   min_silence_duration_s: 0.5
+  # Length of short silence inserted where a removed gap used to be (seconds).
   silence_gap_s: 0.5
 
 # ==================== PII REDACTION ====================
+# Automatically redacts sensitive patterns (such as SSNs) before storage and broadcast.
 redaction:
+  # Master switch for PII redaction during ingest and API saves.
   enabled: true
+  # Detect and redact Social Security Numbers from transcripts.
   redact_ssn: true
+  # Placeholder text written in place of any redacted SSN.
   replacement: "[REDACTED SSN]"
 
 # ==================== QUEUE SETTINGS ====================
 queue:
-  max_size: 0        # 0 = unlimited
+  # Maximum pending files allowed in queue (0 = unlimited).
+  max_size: 0
+  # Pause accepting new queued items when max_size is reached.
   pause_on_full: false
-  fifo_order: true   # true = oldest first
+  # Process queued files oldest-first (true) or newest-first (false).
+  fifo_order: true
 
 # ==================== EVENTS PIPELINE ====================
+# Local ModernBERT/BERT NER entity extraction and optional LLM incident threading.
 events_pipeline:
+  # Enable the NER and incident classification pipeline on newly transcribed audio.
   enabled: true
-  # Run NER + span/entity extraction only, never call the LLM router (saves tokens / reduces noise)
+  # Run NER + span/entity storage only and never call an LLM router (no API key required).
   ner_only: false
-  # Compute device for NER model (null = inherit model.device, or explicit "cpu" / "cuda")
+  # Compute device for the NER model (null = inherit model.device, or explicit "cpu" / "cuda").
   ner_device: null
-  # Path to NER model folder or Hugging Face repo:
+  # Local folder or Hugging Face repo ID for the NER model:
   #   - ./models/incident_NER_public-safety_v1.0.0 (xxbubziexx/incident_NER_public-safety_v1.0.0, default)
-  #   - ./models/incident_ner_v1                   (xxbubziexx/incident_ner_v1, legacy)
+  #   - ./models/incident_ner_v1                   (xxbubziexx/incident_ner_v1, legacy BERT)
   ner_model_path: "./models/incident_NER_public-safety_v1.0.0"
-  # Strip commas from span text before NER (recommended: true)
+  # Strip ASCII commas from transcript text before NER inference (recommended: true).
   ner_strip_commas: true
-  # Minimum NER confidence to keep an entity (0.0 = disabled)
+  # Minimum per-span confidence (0.0-1.0) required to keep an extracted entity (0.0 = disabled).
   ner_confidence_threshold: 0.85
-  # Token-to-word NER aggregation ('first', 'average', 'max') and ModernBERT noise suppression
+  # Subword-to-word probability aggregation strategy: first | average | max.
   ner_aggregation: "first"
+  # Suppress entity extraction when Multi-Task ModernBERT classifies audio as NOISE_OR_GARBLED.
   ner_suppress_on_noise: true
+  # Minimum NOISE_OR_GARBLED score (0.0-1.0) required to trigger suppression.
   ner_noise_threshold: 0.5
-
-  # Auto-close events whose last radio transmission is older than this (seconds). 0 = disabled.
+  # Auto-close open incident threads inactive longer than this many seconds (0 = disabled).
   auto_close_stale_seconds: 3600
-  # IANA timezone for naive LogEntry.timestamp values (e.g. "America/Chicago"; empty = host local timezone)
+  # IANA timezone for naive LogEntry timestamps (e.g. "America/Chicago"; empty = host local).
   log_naive_timezone: ""
-  # How often the background cleanup sweep runs (seconds). 0 = disabled.
+  # Interval between background stale-event cleanup sweeps in seconds (0 = disabled).
   cleanup_interval_seconds: 1800
-  # Number of recent channel transmissions within the monitor provided to the LLM router
+  # Number of recent transmissions on the same monitor sent as context to the LLM router.
   recent_spans_limit: 6
-  # Global system prompt rules, 10-codes, and regional context injected into routing/summary prompts
+  # Global 10-codes, unit rosters, and regional notes injected into routing/summary prompts.
   global_prompt_rules: ""
 
 # ==================== OPENROUTER (Events Pipeline Router) ====================
-# Single-pass LLM router backend for emergency event classification and updates.
+# OpenRouter / OpenAI-compatible backend for single-pass incident routing and summaries.
 openrouter:
-  # OpenRouter API key (sk-or-v1-...). Can also be set via OPENROUTER_API_KEY environment variable.
+  # OpenRouter API key (sk-or-v1-...). OPENROUTER_API_KEY env var overrides this value.
   api_key: ""
+  # OpenAI-compatible API endpoint root.
   base_url: "https://openrouter.ai/api/v1"
+  # Model identifier used for incident routing decisions.
   model_name: "google/gemini-2.5-flash"
+  # Per-request HTTP timeout in seconds.
   timeout_seconds: 30
+  # Sampling temperature (0.0 = deterministic structured JSON output).
   temperature: 0.0
-  # Reasoning effort for routing decisions: none | minimal | low | medium | high
-  # Recommended: "none" for fastest/most reliable real-time routing (1-2s on nvidia/nemotron-3.5-super-vl:free)
+  # Reasoning effort for routing: none | minimal | low | medium | high.
+  # "none" is recommended for fast, reliable real-time routing.
   reasoning_effort: "none"
-  # Optional hard token cap on internal reasoning when reasoning_effort != "none" (e.g. 512).
-  # Prevents reasoning models (such as Nemotron) from exhausting max_tokens before emitting JSON.
+  # Optional hard cap on internal reasoning tokens when reasoning_effort != "none" (e.g. 512).
+  # Prevents reasoning models from exhausting max_tokens before emitting JSON.
   reasoning_max_tokens: null
-  # Output token budget (shared with internal reasoning tokens; raise to 3072-4096 for uncapped medium/high effort)
+  # Total output token budget per routing call (shared with reasoning tokens when enabled).
   max_tokens: 2048
-  # Reasoning effort and token budget for 1-3 sentence incident header summaries
+  # Reasoning effort for 1-3 sentence incident header summaries.
   summary_reasoning_effort: "none"
+  # Output token budget for incident header summaries.
   summary_max_tokens: 512
 
 # ==================== OPENROUTER RATE LIMITER ====================
 rate_limiter:
+  # Detect HTTP 429 cooldown windows and pause LLM routing requests until reset.
   enabled: true
+  # Automatically resume incident routing once the cooldown window expires.
   auto_start_events_after_timeout: true
 
 # ==================== HOURLY SUMMARIES API ====================
-# Used by Insights hour summaries (manual generate + auto worker).
+# Powers manual and scheduled hourly traffic summaries on the Insights page.
 hourly_summaries:
+  # Enable hourly summary generation endpoints and background worker.
   enabled: true
-  # gemini | openrouter
+  # Backend provider: openrouter | gemini.
   provider: openrouter
-  # Gemini: set GEMINI_API_KEY. OpenRouter: set OPENROUTER_API_KEY (or put key here).
+  # API key for the chosen provider (env var OPENROUTER_API_KEY or GEMINI_API_KEY overrides).
   api_key: ""
-  # Gemini: gemini-2.5-flash
-  # OpenRouter: e.g. google/gemini-2.5-flash or openai/gpt-4o-mini
+  # Model name (e.g. openrouter/auto, google/gemini-2.5-flash, or gemini-2.5-flash).
   model: openrouter/auto
-  # OpenRouter only (optional). Defaults to https://openrouter.ai/api
+  # Custom OpenRouter base URL (optional; ignored for Gemini; defaults to https://openrouter.ai/api).
   base_url: ""
+  # Maximum output tokens allowed per generated hourly summary.
   max_output_tokens: 8192
 
 # ==================== SCANNER INTELLIGENCE (CHAT) ====================
+# Natural-language queries across archived radio traffic at /app/intel.
 chat:
-  # Natural language conversational query over radio transcripts
+  # Enable the Intel conversational query console.
   enabled: true
-  # openrouter | gemini
+  # Backend provider: openrouter | gemini.
   provider: openrouter
-  # OpenRouter: OPENROUTER_API_KEY env var (or set api_key here)
-  # Gemini: GEMINI_API_KEY env var (or set api_key here)
+  # API key for the chosen provider (CHAT_OPENROUTER_API_KEY / OPENROUTER_API_KEY or GEMINI_API_KEY overrides).
   api_key: ""
-  # OpenRouter model: e.g. google/gemini-2.5-flash, anthropic/claude-3.5-haiku, or meta-llama/llama-3.3-70b-instruct
+  # Model identifier (e.g. google/gemini-2.5-flash, anthropic/claude-3.5-haiku).
   model: google/gemini-2.5-flash
+  # Custom OpenRouter base URL (optional; ignored for Gemini; defaults to https://openrouter.ai/api).
   base_url: ""
+  # Maximum output tokens allowed per Intel answer.
   max_output_tokens: 4096
+  # Maximum transmissions injected when agentic_enabled is false (full-window context mode).
   max_transmissions_context: 2500
+  # Sampling temperature for chat responses (lower = more grounded/factual).
   temperature: 0.2
-  # Optional local/regional radio context or 10-code hints to append to system prompt
+  # Optional local/regional radio context or 10-code hints appended to the system prompt.
   system_prompt_rules: ""
-  # Agentic mode: the model searches the transcript database via read-only tools
-  # (keyword search, surrounding context, incidents, talkgroup activity) instead of
-  # receiving the whole time window up front. Requires a model with tool calling support.
-  # When false, the legacy full-window context injection is used.
+  # Agentic tool-calling mode: queries the database via read-only tools instead of stuffing
+  # the full window into the prompt. Requires a model that supports tool calling.
   agentic_enabled: true
-  # Max tool-calling rounds per question before the model must answer
+  # Maximum tool-calling iterations per question before returning a final answer.
   max_tool_iterations: 6
-  # Ask the model for reasoning/thinking summaries when supported (shown via "Show Thinking" in /intel)
+  # Request provider reasoning/thinking summaries when supported ("Show Thinking" in /app/intel).
   reasoning_enabled: true
-  # low | medium | high (higher is slower and costs more tokens)
+  # Reasoning effort level for Intel queries: low | medium | high.
   reasoning_effort: low
 
 # ==================== HOUR SUMMARIES SCHEDULE ====================
 summaries:
-
-  # Automatically generate per-hour summaries in the background
+  # Automatically generate missing hourly summaries in the background.
   auto_generate_enabled: false
-  # How often to scan for missing hours (seconds)
+  # Interval between checks for missing hourly summaries (seconds).
   auto_generate_interval_seconds: 300
-  # How many days back to fill (1 = today only)
+  # Number of days back from today to backfill (1 = today only).
   auto_generate_days: 1
 
 # ==================== LOGGING ====================
 logging:
-  level: INFO   # DEBUG | INFO | WARNING | ERROR | CRITICAL
-  format: simple  # simple | detailed
+  # Minimum log severity: DEBUG | INFO | WARNING | ERROR | CRITICAL.
+  level: INFO
+  # Log format: simple | detailed.
+  format: simple
+  # Maximum size per log file in megabytes before rotation.
   max_size_mb: 100
+  # Number of rotated log files to keep.
   backup_count: 5
 
 # ==================== ADVANCED SETTINGS ====================
 advanced:
+  # Directory for archived audio recordings (/app/audio_storage in Docker, or <install>/audio_storage native).
   archive_directory: /app/audio_storage
+  # Enable verbose debug logging/diagnostics in backend internals.
   debug_mode: false
-  max_file_size_mb: 0        # 0 = unlimited
-  transcription_timeout: 0   # 0 = no timeout (seconds)
-  chunk_length_s: 30         # Whisper native chunk size
-  chunk_stride_s: 5          # Overlap between chunks
+  # Maximum accepted audio file size in MB (0 = unlimited).
+  max_file_size_mb: 0
+  # Maximum seconds allowed per transcription job (0 = no timeout).
+  transcription_timeout: 0
+  # Whisper audio window length in seconds (30s is Whisper's native context window).
+  chunk_length_s: 30
+  # Overlap between consecutive Whisper chunks in seconds for long transmissions.
+  chunk_stride_s: 5
 
 # ==================== TIMESTAMP EXTRACTION ====================
 timestamp:
-  # metadata = file mtime | title = parse from filename | both = title first, fallback to metadata
+  # How transmission timestamps are determined:
+  #   metadata = file modification time | title = parse from filename | both = title first, fallback to metadata
   method: both
-  title_format_1: "YYYYMMDD_HHMMSS"  # Format: 20260125_123543
-  title_format_2: "HH-MM-SS AM/PM"   # Format: 12-36-13 PM
+  # Primary filename timestamp pattern (e.g. 20260125_123543).
+  title_format_1: "YYYYMMDD_HHMMSS"
+  # Secondary filename timestamp pattern (e.g. 12-36-13 PM).
+  title_format_2: "HH-MM-SS AM/PM"
 
 # ==================== CUSTOM LANDMARK ALIASES ====================
 # Map local dispatch slang or landmarks to street addresses for geocoding.
