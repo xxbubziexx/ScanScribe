@@ -491,7 +491,7 @@ if [ "$DEPLOY_METHOD" = "docker" ]; then
   # Create .env
   cat <<EOF > "$INSTALL_DIR/.env"
 SECRET_KEY=$SECRET_KEY
-ACCESS_TOKEN_EXPIRE_MINUTES=1440
+ACCESS_TOKEN_EXPIRE_MINUTES=0
 OPENROUTER_API_KEY=$OPENROUTER_API_KEY
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=google/gemini-2.5-flash
@@ -669,6 +669,7 @@ if [ -z "$OPENROUTER_API_KEY" ] && [ -n "$EXISTING_OPENROUTER_KEY" ]; then
 fi
 cat <<EOF > "$INSTALL_DIR/.env"
 SECRET_KEY=$SECRET_KEY
+ACCESS_TOKEN_EXPIRE_MINUTES=0
 PORT=$PORT
 INGEST_DIR=$INGEST_DIR
 OUTPUT_DIR=$INSTALL_DIR/audio_storage
@@ -715,6 +716,9 @@ if "$OPENROUTER_API_KEY":
     if "openrouter" not in data:
         data["openrouter"] = {}
     data["openrouter"]["api_key"] = "$OPENROUTER_API_KEY"
+if "advanced" not in data:
+    data["advanced"] = {}
+data["advanced"]["archive_directory"] = "$INSTALL_DIR/audio_storage"
 with open(config_file, "w") as f:
     yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
 EOF

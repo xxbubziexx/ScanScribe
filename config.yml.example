@@ -3,8 +3,8 @@
 # Restart the container to apply changes.
 #
 # First-time admin setup:
-#   No default credentials are seeded. Open the web UI and register the first
-#   account via /register; it is granted administrator privileges automatically.
+#   No default credentials are seeded. Open the web UI and complete first-run setup
+#   at /onboarding; the first account created is granted administrator privileges.
 
 # ==================== AUTHENTICATION ====================
 auth:
@@ -83,6 +83,12 @@ transcription:
   min_silence_duration_s: 0.5
   silence_gap_s: 0.5
 
+# ==================== PII REDACTION ====================
+redaction:
+  enabled: true
+  redact_ssn: true
+  replacement: "[REDACTED SSN]"
+
 # ==================== QUEUE SETTINGS ====================
 queue:
   max_size: 0        # 0 = unlimited
@@ -94,6 +100,8 @@ events_pipeline:
   enabled: true
   # Run NER + span/entity extraction only, never call the LLM router (saves tokens / reduces noise)
   ner_only: false
+  # Compute device for NER model (null = inherit model.device, or explicit "cpu" / "cuda")
+  ner_device: null
   # Path to NER model folder or Hugging Face repo:
   #   - ./models/incident_NER_public-safety_v1.0.0 (xxbubziexx/incident_NER_public-safety_v1.0.0, default)
   #   - ./models/incident_ner_v1                   (xxbubziexx/incident_ner_v1, legacy)
@@ -109,8 +117,14 @@ events_pipeline:
 
   # Auto-close events whose last radio transmission is older than this (seconds). 0 = disabled.
   auto_close_stale_seconds: 3600
+  # IANA timezone for naive LogEntry.timestamp values (e.g. "America/Chicago"; empty = host local timezone)
+  log_naive_timezone: ""
   # How often the background cleanup sweep runs (seconds). 0 = disabled.
   cleanup_interval_seconds: 1800
+  # Number of recent channel transmissions within the monitor provided to the LLM router
+  recent_spans_limit: 6
+  # Global system prompt rules, 10-codes, and regional context injected into routing/summary prompts
+  global_prompt_rules: ""
 
 # ==================== OPENROUTER (Events Pipeline Router) ====================
 # Single-pass LLM router backend for emergency event classification and updates.
@@ -132,6 +146,11 @@ openrouter:
   # Reasoning effort and token budget for 1-3 sentence incident header summaries
   summary_reasoning_effort: "none"
   summary_max_tokens: 512
+
+# ==================== OPENROUTER RATE LIMITER ====================
+rate_limiter:
+  enabled: true
+  auto_start_events_after_timeout: true
 
 # ==================== HOURLY SUMMARIES API ====================
 # Used by Insights hour summaries (manual generate + auto worker).
@@ -207,3 +226,12 @@ advanced:
 timestamp:
   # metadata = file mtime | title = parse from filename | both = title first, fallback to metadata
   method: both
+  title_format_1: "YYYYMMDD_HHMMSS"  # Format: 20260125_123543
+  title_format_2: "HH-MM-SS AM/PM"   # Format: 12-36-13 PM
+
+# ==================== CUSTOM LANDMARK ALIASES ====================
+# Map local dispatch slang or landmarks to street addresses for geocoding.
+# Example:
+#   "walmart north": "2150 N Main St, Springfield, IL"
+#   "high school": "100 Eagle Way, Springfield, IL"
+landmarks: {}

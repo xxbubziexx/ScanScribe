@@ -565,7 +565,7 @@ if ($DeployMethod -eq "docker") {
     # Create .env
     $envContent = @"
 SECRET_KEY=$secretKey
-ACCESS_TOKEN_EXPIRE_MINUTES=1440
+ACCESS_TOKEN_EXPIRE_MINUTES=0
 OPENROUTER_API_KEY=$dockerOpenRouterKey
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=google/gemini-2.5-flash
@@ -833,6 +833,7 @@ $openRouterEnvLine = if ($effectiveOpenRouterKey) { "OPENROUTER_API_KEY=$effecti
 
 $envContent = @"
 SECRET_KEY=$secretKey
+ACCESS_TOKEN_EXPIRE_MINUTES=0
 PORT=$Port
 INGEST_DIR=$($IngestDir -replace '\\', '/')
 OUTPUT_DIR=$($InstallDir -replace '\\', '/')/audio_storage
@@ -891,6 +892,10 @@ if openrouter_key:
     if 'openrouter' not in data:
         data['openrouter'] = {}
     data['openrouter']['api_key'] = openrouter_key
+
+if 'advanced' not in data:
+    data['advanced'] = {}
+data['advanced']['archive_directory'] = r'$InstallDir/audio_storage'.replace('\\', '/')
 
 with open(config_file, 'w', encoding='utf-8') as f:
     yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
