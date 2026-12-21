@@ -31,24 +31,44 @@ Official Website & Documentation: **[https://scanscribe.io](https://scanscribe.i
 
 ---
 
-## What's New in v2.2.0
+## What's New in v2.2
 
-### Major Pipeline & Intelligence Upgrades
+- **Multi-Task ModernBERT NER & Local NER-Only Mode:** Extracts units, locations, addresses, event types, statuses, and timestamps locally with 7-class call classification—no LLM API key required.
+- **File Metadata & Unit ID Engine:** Built-in SDRTrunk, ProScan, and Trunk Recorder parsing profiles with a Live Sample Tester and full `radio_id` / `radio_alias` / `system_name` searchability.
+- **Guided Web Onboarding & Safer Updates:** First-run setup wizard at `/app/onboarding` (zero default creds), automated pre-update SQLite/config backups with fail-closed restore, and automatic legacy DB migration seeding.
+- **Storage, Retention & Session Overhaul:** Sharded `YYYY/MM/DD` audio storage, Simple/Advanced Storage & Retention panel, filename sanitization, zero-leftover purges, and persistent login sessions.
+- **Severity-Based Notification Center:** Top-bar bell with critical/warning/info escalation, pinned critical banners, live feed/disk/GPU/OpenRouter health checks, and direct Whisper error reporting.
+- **Database Workbench & Mobile Polish:** Full-bleed sortable workbench with bulk exports and inline NER highlighting, handheld radio branding, `Lexend` transcript typography, and mobile-first Search/Insights layouts.
+
+<details>
+<summary><strong>Full v2.2.x Technical Details</strong> (click to expand)</summary>
+
+### Pipeline & Intelligence
 - **Multi-Task ModernBERT NER & 7-Class Call Classification:** Jointly extracts `UNIT`, `LOC`, `ADDRESS`, `EVT_TYPE`, `STATUS`, and `TIME` entities while classifying transmissions across 7 radio-traffic classes (`INITIAL_DISPATCH`, `DISPATCH_TO_UNIT`, `UNIT_TO_DISPATCH`, `UNIT_TO_UNIT`, `UNIT_ACKNOWLEDGE`, `DISPATCH_ACKNOWLEDGE`, `NOISE_OR_GARBLED`) with per-span confidence scoring and noise-gated NER suppression.
 - **Hardened NER-Only Mode (`events_pipeline.ner_only: true`):** Run full ModernBERT entity extraction, span storage, and Insights analytics locally without requiring an external LLM router or API key.
 - **File Metadata & Unit ID Engine:** Configurable parsing profiles for SDRTrunk, ProScan, and Trunk Recorder filenames/tags with field policies, an interactive Live Sample Tester in `Settings -> File Metadata & Unit IDs`, and full `radio_id` / `radio_alias` / `system_name` propagation across Search, Database Workbench, Insights, Intel agent tools, and CSV/ZIP exports.
 - **Overhauled OpenRouter Router & Rate-Limit Controls:** Improved prompts, bounded reasoning token usage, automatic rate-limit cooldown resets on model/config changes, and mobile-safe rate-limit status banners.
 
-### Setup, Storage, & Session Reliability
+### Setup, Storage & Reliability
 - **First-Run Web Onboarding Wizard (`/app/onboarding`):** Claims the first administrator account with zero seeded default credentials, walks through radio source, metadata, and model selection, and defers ML model loading until onboarding completes.
-- **Pre-Update Backup & Failsafe Restore:** Automated SQLite + `config.yml` backup snapshots prior to updates with rollback support.
-- **Sharded Audio Storage, Simple/Advanced Storage UI, Filename Sanitization & Zero-Leftover Purge Engine:** Stores new recordings under `audio_storage/YYYY/MM/DD/`. **Audio Filename Sanitization & Collision-Safe Archival** enforces unconditional path-traversal and control-character hardening on `POST /api/upload/audio`, cleans up Windows reserved names and filesystem/URL-unsafe characters while preserving SDR metadata delimiters (configurable via `storage.sanitize_audio_filenames` in `Settings -> Storage & Retention`, enabled by default), and disambiguates archival collisions (`_1`, `_2`). `Settings -> Storage & Retention` provides a plain-English Simple view by default plus an **Advanced mode** toggle revealing SQLite/WAL/freelist telemetry, segmented allocation bar, `Optimize Database` / `Checkpoint WAL` / `VACUUM` (`POST /api/maintenance/optimize-db`), inline `config.yml` retention and sanitization policy editing (`PUT /api/maintenance/retention-config`), dry-run cascade previews, and `InfoTooltip` helpers. Retention and delete endpoints unlink audio before removing DB rows, hard-delete dependent `span_store`, `entity_observations`, `event_transcript_links`, closed `events`, `hour_summaries`, and `pipeline_debug_log` rows without nulling foreign keys, prune empty directories, and enforce admin-only access + concurrency locking (`409` on overlap).
-- **Persistent Login Sessions:** Removed forced JWT session timeouts (`ACCESS_TOKEN_EXPIRE_MINUTES=0` default) so logins stay active until explicit logout, and preserved tokens across transient restarts.
+- **Pre-Update Backup & Failsafe Restore:** Automated online SQLite WAL + `config.yml` + `.env` backup snapshots prior to updates and migrations with fail-closed rollback (`scanscribe backup` / `backups` / `restore`).
+- **Sharded Audio Storage & Simple/Advanced UI:** Stores new recordings under `audio_storage/YYYY/MM/DD/`. `Settings -> Storage & Retention` provides a plain-English Simple view by default plus an **Advanced mode** toggle with SQLite/WAL/freelist telemetry, segmented allocation bar, `Optimize Database` / `Checkpoint WAL` / `VACUUM` (`POST /api/maintenance/optimize-db`), inline `config.yml` policy editing (`PUT /api/maintenance/retention-config`), dry-run cascade previews, and `InfoTooltip` helpers.
+- **Audio Filename Sanitization & Collision-Safe Archival:** Unconditional path-traversal and control-character hardening on `POST /api/upload/audio`, Windows reserved-name and unsafe-character cleanup preserving SDR metadata delimiters (`storage.sanitize_audio_filenames`, enabled by default), and `_1` / `_2` collision-safe sharded archival.
+- **Zero-Leftover Purge Engine:** Unlinks audio before removing DB rows, hard-deletes dependent `span_store`, `entity_observations`, `event_transcript_links`, closed `events`, `hour_summaries`, and `pipeline_debug_log` rows without nulling foreign keys, prunes empty directories, and enforces admin-only access plus concurrency locking (`409` on overlap).
+- **Persistent Login Sessions:** Removed forced JWT session timeouts (`ACCESS_TOKEN_EXPIRE_MINUTES=0` default) so logins stay active until explicit logout and survive transient restarts.
 - **Severity-Based Notification Center & Bell:** Top-right `NotificationBell` escalates badge severity (`critical` red -> `warning` amber -> `info` indigo) with severity filters, `Dismiss all`, internal SPA action links, pinned critical alert banners (`CriticalAlertBanner`), and a `Settings -> Notifications` rules matrix covering GitHub releases, disk space, watcher faults, transcription failure streaks, model load failures, OpenRouter cooldowns, queue backlogs, feed silence, SQLite bloat, and retention summaries.
 
 ### Frontend & Mobile Polish
 - **Database Workbench & Entity Classification:** Full-bleed schema workbench with drag-resizable persisted columns, ascending/descending sorting on every table, multi-select talkgroup filtering, bulk audio ZIP download, NER CSV export, inline NER span highlighting (with legacy text-anchored matching and a **Highlight NER labels** toggle), and merged `Settings -> Users & Access`, `Storage & Retention`, and `Notifications` tabs.
 - **Brand Identity & Mobile Ergonomics:** Handheld radio `ScanScribeLogo` marks across TopNav, Auth, Onboarding, and `README.md`, tightened `1-6px` squared corner scale, unified SVG line icons replacing emoji, `Lexend` transcript typography (`font-transcript`), handheld radio loader animation, mobile-first `/app/search` with collapsible Filters, portaled `< 768px` bottom-sheet date/time pickers, redesigned `/app/events/debug` outcome feed, monitor deletion impact warning modal, and mobile overflow fixes on `/app/insights`.
+
+### v2.2.1 - v2.2.2 Maintenance Fixes
+- **`transformers >= 5.0` Whisper Compatibility:** Removed deprecated `forced_decoder_ids` generation kwarg (passing `language="en"` / `task="transcribe"` for multilingual models while keeping `output_scores=True`) and surfaced real Whisper exceptions in logs and Notification Center alerts.
+- **Automatic Legacy `alembic_version` Seeding & Upgrade:** Schema fingerprinting in `alembic/env.py` and `app/db_backup.py` detects missing or empty 0-row `alembic_version` tables on pre-Alembic databases, seeds the actual historical revision, and upgrades cleanly with fail-closed backup restore on error.
+
+See the full release notes at [ScanScribe v2.2.2](https://github.com/xxbubziexx/ScanScribe/releases/tag/v2.2.2).
+
+</details>
 
 ---
 
