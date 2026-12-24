@@ -85,10 +85,12 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 export const logsApi = {
   list: (sp: URLSearchParams) => request<LogsListResponse>(`/api/logs?${sp.toString()}`),
 
-  /** Distinct talkgroups from log entries; `today` limits to today's `log_date`. */
-  talkgroups: (args?: { today?: boolean }) => {
+  /** Distinct talkgroups from log entries; optional date range or `today` scoping. */
+  talkgroups: (args?: { today?: boolean; dateFrom?: string; dateTo?: string }) => {
     const sp = new URLSearchParams()
-    if (args?.today) sp.set('today', 'true')
+    if (args?.dateFrom) sp.set('date_from', args.dateFrom)
+    if (args?.dateTo) sp.set('date_to', args.dateTo)
+    if (!args?.dateFrom && !args?.dateTo && args?.today) sp.set('today', 'true')
     const q = sp.toString()
     return request<{ talkgroups: string[] }>(`/api/logs/talkgroups${q ? `?${q}` : ''}`)
   },

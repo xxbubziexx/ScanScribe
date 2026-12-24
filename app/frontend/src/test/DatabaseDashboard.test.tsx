@@ -367,6 +367,54 @@ describe('Database Workbench Suite', () => {
     })
   })
 
+  it('scopes talkgroup options to the selected date range and prunes out-of-range selections', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-20', '2026-12-24'] })
+    vi.mocked(logsApi.talkgroups).mockImplementation(async (args) => {
+      if (args?.dateFrom === '2026-12-24' && args?.dateTo === '2026-12-24') {
+        return { talkgroups: ['TODAY-TG'] }
+      }
+      return { talkgroups: ['OLD-TG', 'TODAY-TG'] }
+    })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [],
+    })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    const tgTrigger = await screen.findByRole('button', { name: /Talkgroup/i })
+    fireEvent.click(tgTrigger)
+    fireEvent.click(await screen.findByLabelText('OLD-TG'))
+    fireEvent.click(screen.getByLabelText('TODAY-TG'))
+    expect(tgTrigger).toHaveTextContent('2 Talkgroups')
+    fireEvent.click(tgTrigger) // close popover before opening Date range
+
+    // Apply absolute date range 2026-12-24 -> 2026-12-24 via Date range popover
+    fireEvent.click(screen.getByRole('button', { name: /Date range/i }))
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-24' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-24' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(logsApi.talkgroups).toHaveBeenCalledWith({
+        dateFrom: '2026-12-24',
+        dateTo: '2026-12-24',
+      })
+    })
+
+    // OLD-TG is pruned because it does not appear in 2026-12-24
+    await waitFor(() => {
+      expect(tgTrigger).toHaveTextContent('TODAY-TG')
+    })
+
+    fireEvent.click(tgTrigger)
+    expect(await screen.findByLabelText('TODAY-TG')).toBeInTheDocument()
+    expect(screen.queryByLabelText('OLD-TG')).not.toBeInTheDocument()
+  })
+
   it('expands a Transmissions row to show the compact inspector drawer', async () => {
     vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-11-24'] })
     vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['Fire Dispatch'] })

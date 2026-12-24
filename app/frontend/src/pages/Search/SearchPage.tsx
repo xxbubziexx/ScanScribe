@@ -200,13 +200,26 @@ export function SearchPage() {
   })
   const activeDates = datesData?.dates ?? []
 
-  // Talkgroups for the dropdown
+  // Talkgroups for the dropdown (scoped strictly to the active date/range)
+  const isSingleDay = !dateTo || dateFrom === dateTo
   const { data: statsData } = useQuery({
-    queryKey: ['insights-stats', dateFrom, dateTo],
-    queryFn: () => insights.stats(dateFrom, 'daily', dateTo),
+    queryKey: ['insights-stats', dateFrom, dateTo, isSingleDay],
+    queryFn: () => insights.stats(dateFrom, isSingleDay ? 'hourly' : 'daily', dateTo),
     staleTime: 60_000,
   })
   const allTalkgroups: TalkgroupEntry[] = statsData?.talkgroups_all ?? []
+
+  useEffect(() => {
+    if (!statsData?.talkgroups_all) return
+    const allowed = new Set(
+      statsData.talkgroups_all.map((t) => (t.talkgroup ?? '').trim()).filter(Boolean),
+    )
+    setFilters((prev) => {
+      if (prev.talkgroups.length === 0) return prev
+      const next = prev.talkgroups.filter((tg) => allowed.has(tg))
+      return next.length === prev.talkgroups.length ? prev : { ...prev, talkgroups: next }
+    })
+  }, [statsData?.talkgroups_all])
 
   const doSearch = useCallback(
     async (f: SearchFilters, from: string, to: string) => {

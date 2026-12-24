@@ -244,12 +244,26 @@ async def get_active_dates(
 @router.get("/talkgroups")
 async def get_talkgroups(
     today: bool = Query(False, description="If true, only talkgroups that appear in today's log entries"),
+    date_from: Optional[date] = Query(None, description="Only talkgroups present on or after this YYYY-MM-DD log_date"),
+    date_to: Optional[date] = Query(None, description="Only talkgroups present on or before this YYYY-MM-DD log_date"),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_logs_db)
 ):
-    """Get distinct talkgroups from log entries (for filter dropdown). Use today=1 for only today's talkgroups."""
-    query = db.query(LogEntry.talkgroup).distinct().filter(LogEntry.talkgroup.isnot(None))
-    if today:
+    """Get distinct talkgroups from non-deleted log entries (scoped to date_from/date_to or today=1)."""
+    query = (
+        db.query(LogEntry.talkgroup)
+        .distinct()
+        .filter(
+            LogEntry.is_deleted.is_not(True),
+            LogEntry.talkgroup.isnot(None),
+        )
+    )
+    if date_from or date_to:
+        if date_from:
+            query = query.filter(LogEntry.log_date >= date_from.isoformat())
+        if date_to:
+            query = query.filter(LogEntry.log_date <= date_to.isoformat())
+    elif today:
         today_str = date.today().isoformat()
         query = query.filter(LogEntry.log_date == today_str)
     rows = query.order_by(LogEntry.talkgroup).all()

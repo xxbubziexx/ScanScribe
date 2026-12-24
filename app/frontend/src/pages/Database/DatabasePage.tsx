@@ -83,11 +83,25 @@ export function DatabasePage() {
   const activeDateList = activeDatesQuery.data?.dates
 
   const talkgroupsQuery = useQuery({
-    queryKey: ['logs-talkgroups-all'],
-    queryFn: () => logsApi.talkgroups(),
+    queryKey: ['logs-talkgroups', dateFrom, dateTo],
+    queryFn: () =>
+      logsApi.talkgroups({
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+      }),
     staleTime: 60_000,
   })
   const talkgroupList = talkgroupsQuery.data?.talkgroups ?? []
+
+  useEffect(() => {
+    if (!talkgroupsQuery.data) return
+    const allowed = new Set(talkgroupsQuery.data.talkgroups)
+    setSelectedTalkgroups((prev) => {
+      if (prev.length === 0) return prev
+      const next = prev.filter((tg) => allowed.has(tg))
+      return next.length === prev.length ? prev : next
+    })
+  }, [talkgroupsQuery.data])
 
   const [sortBy, setSortBy] = useState<LogsSortBy>('timestamp')
   const [sortOrder, setSortOrder] = useState<LogsSortOrder>('desc')

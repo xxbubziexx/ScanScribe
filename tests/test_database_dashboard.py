@@ -848,3 +848,66 @@ def test_schema_tables_column_sorting(db_ctx):
     assert [r["event_id"] for r in client.get("/api/events/events", params={"sort_by": "units", "sort_order": "asc"}).json()["items"]] == ["evt_a_2", "evt_z_1"]
     assert [r["event_id"] for r in client.get("/api/events/events", params={"sort_by": "spans_attached", "sort_order": "desc"}).json()["items"]] == ["evt_a_2", "evt_z_1"]
 
+
+def test_logs_talkgroups_scoped_by_date_range_and_excludes_deleted(db_ctx):
+    """GET /api/logs/talkgroups respects date_from/date_to and excludes soft-deleted rows."""
+    Session, _ = db_ctx
+    db = Session()
+    try:
+        db.add_all(
+            [
+                LogEntry(
+                    filename="d1.wav",
+                    timestamp=datetime(2026, 12, 20, 10, 0, 0),
+                    log_date="2026-12-20",
+                    transcript="Day 1 call",
+                    talkgroup="OLD-TG",
+                    is_deleted=False,
+                ),
+                LogEntry(
+                    filename="d2.wav",
+                    timestamp=datetime(2026, 12, 24, 10, 0, 0),
+                    log_date="2026-12-24",
+                    transcript="Day 2 call",
+                    talkgroup="TODAY-TG",
+                    is_deleted=False,
+                ),
+                LogEntry(
+                    filename="d2_del.wav",
+                    timestamp=datetime(2026, 12, 24, 11, 0, 0),
+                    log_date="2026-12-24",
+                    transcript="Deleted call",
+                    talkgroup="DELETED-TG",
+                    is_deleted=True,
+                ),
+                LogEntry(
+                    filename="d3.wav",
+                    timestamp=datetime(2026, 12, 25, 10, 0, 0),
+                    log_date="2026-12-25",
+                    transcript="Future call",
+                    talkgroup="NEXT-TG",
+                    is_deleted=False,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    client = TestClient(app)
+
+    # Unscoped returns all non-deleted talkgroups
+    r_all = client.get("/api/logs/talkgroups")
+    assert r_all.status_code == 200
+    assert r_all.json()["talkgroups"] == ["NEXT-TG", "OLD-TG", "TODAY-TG"]
+
+    # Single-day range returns only that day's non-deleted talkgroups
+    r_day = client.get("/api/logs/talkgroups", params={"date_from": "2026-12-24", "date_to": "2026-12-24"})
+    assert r_day.status_code == 200
+    assert r_day.json()["talkgroups"] == ["TODAY-TG"]
+
+    # Multi-day range includes only talkgroups within [date_from, date_to]
+    r_range = client.get("/api/logs/talkgroups", params={"date_from": "2026-12-20", "date_to": "2026-12-24"})
+    assert r_range.status_code == 200
+    assert r_range.json()["talkgroups"] == ["OLD-TG", "TODAY-TG"]
+
