@@ -66,7 +66,7 @@ Official Website & Documentation: **[https://scanscribe.io](https://scanscribe.i
 - **`transformers >= 5.0` Whisper Compatibility:** Removed deprecated `forced_decoder_ids` generation kwarg (passing `language="en"` / `task="transcribe"` for multilingual models while keeping `output_scores=True`) and surfaced real Whisper exceptions in logs and Notification Center alerts.
 - **Automatic Legacy `alembic_version` Seeding & Upgrade:** Schema fingerprinting in `alembic/env.py` and `app/db_backup.py` detects missing or empty 0-row `alembic_version` tables on pre-Alembic databases, seeds the actual historical revision, and upgrades cleanly with fail-closed backup restore on error.
 
-See the full release notes at [ScanScribe v2.2.2](https://github.com/xxbubziexx/ScanScribe/releases/tag/v2.2.2).
+See [CHANGELOG.md](CHANGELOG.md) for the full version history (including upcoming `snapshot` changes) or [ScanScribe v2.2.2](https://github.com/xxbubziexx/ScanScribe/releases/tag/v2.2.2) on GitHub Releases.
 
 </details>
 
