@@ -422,3 +422,11 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - **[`tests/test_config_completeness.py`](file:///a:/Scanscribe_Projects/scanscribe/tests/test_config_completeness.py):** Added schema-vs-`config.yml.example` completeness test and template persistent-session / compose env forwarding checks.
 - **Verification:** `install.ps1` AST parse (**0 errors**), `install.sh` `bash -n` (**OK**, LF normalized), `.venv\Scripts\python.exe -m pytest tests/ -q` (**327 passed**).
 - **Next Tasks:** Promote `snapshot` -> `main` when ready.
+
+### 2026-12-24 (Scrubbable Waveform `ScAudioPlayer`) | Gemini 4 Neon (Medium) (Windows Dev Workstation)
+- **Work Performed (ready on `snapshot`):**
+  - **[`ScAudioPlayer.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/components/ui/ScAudioPlayer.tsx):** Added click-to-seek and pointer drag scrubbing with pointer capture, hover crosshair + timestamp tooltip, dual-pass played/unplayed waveform contrast + vertical playhead line, `role="slider"` keyboard seeking (`Arrow` ±5s / `Shift+Arrow` ±1s / `Home` / `End` / `Space`), decoded-duration fallback + pending seek before metadata loads, Play/Pause toggle preserving scrubbed position, and full named event listener / `requestAnimationFrame` cleanup.
+  - **[`audio-player.css`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/styles/audio-player.css):** Added pointer/grabbing cursor, `touch-action: none`, focus-visible ring, and `.sc-audio-player__hover-time` tooltip pill styling.
+  - **[`ScAudioPlayer.test.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/test/ScAudioPlayer.test.tsx):** Added 5 unit tests covering click-to-seek, drag scrubbing with clamping, keyboard seeking, Play/Pause/Stop state, and unmount cleanup. Rebuilt [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
+- **Verification:** `npx.cmd tsc -b` clean, Vitest **23 test files / 102 tests passed** (`25.81s`), `npm.cmd run build` succeeded (`8.12s`).
+- **Next Tasks:** Promote `snapshot` -> `main` when approved by the user.
