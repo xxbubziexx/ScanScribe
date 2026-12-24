@@ -403,7 +403,10 @@ describe('Database Workbench Suite', () => {
     expect(screen.getAllByText('3.67s').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Reviewed').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByRole('button', { name: 'Accept & Save' }).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByRole('textbox')[0]).toHaveValue('Two-five.')
+    const transcriptBox = screen.getAllByRole('textbox', { name: 'Full transcript' })[0]
+    expect(transcriptBox).toHaveValue('Two-five.')
+    expect(transcriptBox).toHaveClass('resize-y')
+    expect(transcriptBox).not.toHaveClass('flex-1')
   })
 
   it('tracks relative last refreshed time and +N new entries delta on Refresh', async () => {
@@ -517,7 +520,10 @@ describe('Database Workbench Suite', () => {
     expect(screen.getAllByText('3.67s').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Reviewed').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByRole('button', { name: 'Accept & Save' }).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByRole('textbox')[0]).toHaveValue('Two-five.')
+    const transcriptBox = screen.getAllByRole('textbox', { name: 'Full transcript' })[0]
+    expect(transcriptBox).toHaveValue('Two-five.')
+    expect(transcriptBox).toHaveClass('resize-y')
+    expect(transcriptBox).not.toHaveClass('flex-1')
   })
 
   it('tracks relative last refreshed time and +N new entries delta on Refresh', async () => {

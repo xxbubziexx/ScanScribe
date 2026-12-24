@@ -430,3 +430,11 @@ Shared working memory across AI models and workstations (Ubuntu live Docker node
   - **[`ScAudioPlayer.test.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/test/ScAudioPlayer.test.tsx):** Added 5 unit tests covering click-to-seek, drag scrubbing with clamping, keyboard seeking, Play/Pause/Stop state, and unmount cleanup. Rebuilt [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
 - **Verification:** `npx.cmd tsc -b` clean, Vitest **23 test files / 102 tests passed** (`25.81s`), `npm.cmd run build` succeeded (`8.12s`).
 - **Next Tasks:** Promote `snapshot` -> `main` when approved by the user.
+
+### 2026-12-24 (Resizable Expanded Transcript Textarea) | Gemini 4 Neon (Medium) (Windows Dev Workstation)
+- **Work Performed (ready on `snapshot`):**
+  - **[`LogExpandedRow.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/pages/Database/components/LogExpandedRow.tsx):** Removed `flex-1` (which locked vertical resizing via `flex-basis: 0%` inside `.ss-db-expand-card`), added `resize-y`, `rows={3}`, `min-h-[68px]`, and `aria-label="Full transcript"`.
+  - **[`database.css`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/styles/components/database.css):** Switched `.ss-db-expand-body` from `items-stretch` to `items-start` so resizing the transcript box tall does not stretch empty space under the `Audio playback` card.
+  - **[`DatabaseDashboard.test.tsx`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/src/test/DatabaseDashboard.test.tsx):** Added `resize-y` and `not.toHaveClass('flex-1')` assertions on the expanded `Full transcript` textarea. Rebuilt [`app/frontend/dist/`](file:///a:/Scanscribe_Projects/scanscribe/app/frontend/dist/).
+- **Verification:** `npx.cmd tsc -b` clean, Vitest **23 test files / 102 tests passed** (`9.86s`), `npm.cmd run build` succeeded (`1.55s`).
+- **Next Tasks:** Promote `snapshot` -> `main` when approved by the user.

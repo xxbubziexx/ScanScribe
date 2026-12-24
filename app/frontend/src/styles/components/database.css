@@ -181,7 +181,7 @@
   }
 
   .ss-db-expand-body {
-    @apply grid gap-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] items-stretch;
+    @apply grid gap-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] items-start;
   }
 
   .ss-db-expand-card {

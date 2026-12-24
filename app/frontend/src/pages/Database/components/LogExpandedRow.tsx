@@ -284,8 +284,9 @@ export function LogExpandedRow({ row, showUnreview = false }: LogExpandedRowProp
               </div>
             </div>
             <textarea
-              rows={2}
-              className="flex-1 min-h-[54px] w-full rounded-sm border border-[#242c3d] bg-[#090d16] px-2.5 py-1.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-indigo-500 focus:outline-none"
+              rows={3}
+              aria-label="Full transcript"
+              className="min-h-[68px] w-full resize-y rounded-sm border border-[#242c3d] bg-[#090d16] px-2.5 py-1.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-indigo-500 focus:outline-none"
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
