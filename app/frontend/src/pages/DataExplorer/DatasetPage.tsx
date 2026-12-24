@@ -8,6 +8,10 @@ import { errorMessage } from '@/types/api'
 import type { LogListEntry, LogsSortBy, LogsSortOrder } from '@/types/logs'
 import { LogExpandedRow } from '@/pages/Database/components/LogExpandedRow'
 import { ColResizeHandle, useResizableColumns } from './hooks/useResizableColumns'
+import { SearchHistoryInput } from '@/components/ui/SearchHistoryInput'
+import { Spinner } from '@/components/ui/Spinner'
+import { isExportCancelledError } from '@/lib/exportTracker'
+import { TRANSMISSIONS_SEARCH_HISTORY_KEY, useSearchHistory } from '@/hooks/useSearchHistory'
 
 const DEFAULT_COL_WIDTHS = {
   time: 160,
@@ -40,6 +44,12 @@ export function DatasetPage() {
 
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const {
+    history: searchHistory,
+    recordSearch,
+    removeEntry: removeSearchEntry,
+    clearHistory: clearSearchHistory,
+  } = useSearchHistory(TRANSMISSIONS_SEARCH_HISTORY_KEY)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
@@ -55,6 +65,7 @@ export function DatasetPage() {
   const [page, setPage] = useState(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [isExportingDataset, setIsExportingDataset] = useState(false)
   const {
     widths: colWidths,
     totalWidth: colTotalWidth,
@@ -164,11 +175,15 @@ export function DatasetPage() {
   }
 
   const onExportDataset = async () => {
+    setIsExportingDataset(true)
     try {
       await downloadDatasetExport()
-      addToast('Dataset export started', 'success')
     } catch (e) {
-      addToast(errorMessage(e, 'Dataset export failed'), 'error')
+      if (!isExportCancelledError(e)) {
+        addToast(errorMessage(e, 'Dataset export failed'), 'error')
+      }
+    } finally {
+      setIsExportingDataset(false)
     }
   }
 
@@ -221,11 +236,12 @@ export function DatasetPage() {
           </button>
           <button
             type="button"
-            className="ss-btn-primary h-8 px-3 text-xs cursor-pointer"
+            className="ss-btn-primary inline-flex h-8 items-center gap-1.5 px-3 text-xs cursor-pointer disabled:opacity-50"
             onClick={onExportDataset}
-            disabled={query.isFetching || total === 0}
+            disabled={query.isFetching || total === 0 || isExportingDataset}
           >
-            Export Whisper ZIP
+            {isExportingDataset && <Spinner />}
+            <span>{isExportingDataset ? 'Exporting…' : 'Export Whisper ZIP'}</span>
           </button>
         </div>
       </div>
@@ -235,14 +251,22 @@ export function DatasetPage() {
           <label className="ss-form-label" htmlFor="dataset-search">
             Search
           </label>
-          <input
+          <SearchHistoryInput
             id="dataset-search"
             type="search"
-            className="ss-input h-8 text-xs"
+            variant="workbench"
+            inputClassName="ss-input h-8 text-xs"
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={setSearchInput}
+            onCommit={(next) => {
+              setSearchInput(next)
+              setDebouncedSearch(next)
+            }}
+            history={searchHistory}
+            onRecordHistory={recordSearch}
+            onRemoveHistory={removeSearchEntry}
+            onClearHistory={clearSearchHistory}
             placeholder="Transcript, filename, talkgroup…"
-            autoComplete="off"
           />
         </div>
         <div>

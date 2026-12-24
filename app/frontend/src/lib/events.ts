@@ -1,5 +1,5 @@
 import { request } from './api'
-import { ApiError } from '../types/api'
+import { streamTrackedDownload } from './exportTracker'
 import type {
   EntityCsvExportRequest,
   EntityObservationListResponse,
@@ -253,81 +253,51 @@ export async function downloadEventsExportHeaders(args: {
   if (args.dateTo) sp.set('date_to', args.dateTo)
   sp.set('limit', String(args.limit ?? 10000))
   const token = getToken()
-  const res = await fetch(`${BASE}${EVENTS_API}/events/export-headers?${sp.toString()}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const body: unknown = await res.json()
-      if (body && typeof body === 'object' && 'detail' in body) {
-        const d = (body as { detail: unknown }).detail
-        detail = typeof d === 'string' ? d : String(d)
+  await streamTrackedDownload({
+    url: `${BASE}${EVENTS_API}/events/export-headers?${sp.toString()}`,
+    init: {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+    label: 'Events CSV',
+    format: 'CSV',
+    fallbackFilename: `scanscribe_events_headers_${new Date().toISOString().slice(0, 10)}.csv`,
+    mimeType: 'text/csv; charset=utf-8',
+    buildSummary: (res) => {
+      const count = Number(res.headers.get('X-Export-Count') ?? '')
+      if (Number.isFinite(count) && count >= 0) {
+        return `${count.toLocaleString()} event${count === 1 ? '' : 's'}`
       }
-    } catch {
-      // ignore parse errors
-    }
-    if (res.status === 401) {
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('username')
-    }
-    throw new ApiError(detail, res.status)
-  }
-
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `scanscribe_events_headers_${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
+      return null
+    },
+  })
 }
 
 export async function downloadEntitiesCsv(
   payload: EntityCsvExportRequest,
 ): Promise<{ rowCount: number }> {
   const token = getToken()
-  const res = await fetch(`${BASE}${EVENTS_API}/entities/export-csv`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const { res } = await streamTrackedDownload({
+    url: `${BASE}${EVENTS_API}/entities/export-csv`,
+    init: {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  })
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const body: unknown = await res.json()
-      if (body && typeof body === 'object' && 'detail' in body) {
-        const d = (body as { detail: unknown }).detail
-        detail = typeof d === 'string' ? d : String(d)
+    label: 'NER Entities CSV',
+    format: 'CSV',
+    fallbackFilename: `scanscribe_ner_${new Date().toISOString().slice(0, 10)}.csv`,
+    mimeType: 'text/csv; charset=utf-8',
+    buildSummary: (response) => {
+      const count = Number(response.headers.get('X-Row-Count') ?? '')
+      if (Number.isFinite(count) && count >= 0) {
+        return `${count.toLocaleString()} row${count === 1 ? '' : 's'}`
       }
-    } catch {
-      // ignore parse errors
-    }
-    if (res.status === 401) {
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('username')
-    }
-    throw new ApiError(detail, res.status)
-  }
-
+      return null
+    },
+  })
   const rowCount = Number(res.headers.get('X-Row-Count') ?? 0) || 0
-  const disp = res.headers.get('Content-Disposition') ?? ''
-  const match = /filename=([^;]+)/i.exec(disp)
-  const filename = match
-    ? match[1].replace(/["']/g, '').trim()
-    : `scanscribe_ner_${new Date().toISOString().slice(0, 10)}.csv`
-
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
   return { rowCount }
 }

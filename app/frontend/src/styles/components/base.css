@@ -264,4 +264,19 @@
     outline: 2px solid rgba(129, 140, 248, 0.7);
     outline-offset: 2px;
   }
+
+  @keyframes ss-export-indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
+  }
+
+  .ss-export-bar-indeterminate {
+    width: 35%;
+    animation: ss-export-indeterminate 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    will-change: transform;
+  }
 }

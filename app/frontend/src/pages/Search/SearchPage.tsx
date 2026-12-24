@@ -6,7 +6,10 @@ import type { LogEntry, SearchFilters, TalkgroupEntry } from '@/types/insights'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { Icon } from '@/components/ui/Icon'
 import { RadioLoader } from '@/components/ui/RadioLoader'
+import { SearchHistoryInput } from '@/components/ui/SearchHistoryInput'
+import { exportTracker, triggerBlobDownload } from '@/lib/exportTracker'
 import { useAdminCapability } from '@/hooks/useAdminCapability'
+import { TRANSMISSIONS_SEARCH_HISTORY_KEY, useSearchHistory } from '@/hooks/useSearchHistory'
 import { getInitialDateRange, isPageReload, todayIso } from '@/lib/dateSelection'
 import { formatBytes } from '@/pages/Database/utils/formatBytes'
 
@@ -156,6 +159,12 @@ export function SearchPage() {
 
   const [results, setResults] = useState<LogEntry[]>([])
   const [total, setTotal] = useState(0)
+  const {
+    history: searchHistory,
+    recordSearch,
+    removeEntry: removeSearchEntry,
+    clearHistory: clearSearchHistory,
+  } = useSearchHistory(TRANSMISSIONS_SEARCH_HISTORY_KEY)
   const [loading, setLoading] = useState(false)
   const [tgSearch, setTgSearch] = useState('')
   const [tgOpen, setTgOpen] = useState(false)
@@ -349,6 +358,10 @@ export function SearchPage() {
 
   function exportCsv() {
     if (results.length === 0) return
+    const id = exportTracker.startJob({
+      label: 'Search Results CSV',
+      format: 'CSV',
+    })
     const rows = [
       ['ID', 'Timestamp', 'Talkgroup', 'Duration (s)', 'Transcript'],
       ...results.map((r) => [
@@ -360,13 +373,14 @@ export function SearchPage() {
       ]),
     ]
     const csv = rows.map((r) => r.join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `scanscribe_search_${dateFrom}_${dateTo}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
+    const blob = new Blob([csv], { type: 'text/csv; charset=utf-8' })
+    const filename = `scanscribe_search_${dateFrom}_${dateTo}.csv`
+    triggerBlobDownload(blob, filename)
+    exportTracker.completeJob(id, {
+      filename,
+      bytes: blob.size,
+      summary: `${results.length.toLocaleString()} row${results.length === 1 ? '' : 's'}`,
+    })
   }
 
   const filteredTgList = allTalkgroups.filter((tg) =>
@@ -420,29 +434,22 @@ export function SearchPage() {
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           {/* Keyword Search + Mobile Filters Toggle */}
           <div className="flex items-center gap-2 sm:block">
-            <div className="relative flex-1">
-              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-                <SearchIcon className="h-3.5 w-3.5" />
-              </span>
-              <input
-                type="text"
-                aria-label="Search transcript text"
-                placeholder="Search transcript text…"
-                value={filters.keyword}
-                onChange={(e) => setFilters((prev) => ({ ...prev, keyword: e.target.value }))}
-                className="w-full min-h-[44px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-9 text-sm sm:text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-indigo-500 focus:outline-none"
-              />
-              {filters.keyword && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setFilters((prev) => ({ ...prev, keyword: '' }))}
-                  className="absolute inset-y-0 right-0 flex min-w-[36px] items-center justify-center text-gray-500 hover:text-gray-300 cursor-pointer"
-                >
-                  <Icon name="close" size={14} />
-                </button>
-              )}
-            </div>
+            <SearchHistoryInput
+              variant="glass"
+              wrapperClassName="flex-1"
+              type="text"
+              ariaLabel="Search transcript text"
+              placeholder="Search transcript text…"
+              value={filters.keyword}
+              onChange={(next) => setFilters((prev) => ({ ...prev, keyword: next }))}
+              leadingIcon={<SearchIcon className="h-3.5 w-3.5" />}
+              showClearButton
+              inputClassName="w-full min-h-[44px] sm:min-h-0 rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-9 text-sm sm:text-xs text-gray-200 placeholder-gray-500 transition-colors focus:border-indigo-500 focus:outline-none"
+              history={searchHistory}
+              onRecordHistory={recordSearch}
+              onRemoveHistory={removeSearchEntry}
+              onClearHistory={clearSearchHistory}
+            />
             <button
               type="button"
               aria-expanded={mobileFiltersOpen}

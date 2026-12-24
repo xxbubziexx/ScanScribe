@@ -1,4 +1,5 @@
 import { request } from '@/lib/api'
+import { streamTrackedDownload } from '@/lib/exportTracker'
 import { ApiError } from '@/types/api'
 
 const BASE = import.meta.env.VITE_API_BASE ?? ''
@@ -178,36 +179,14 @@ export const settingsApi = {
 /** ZIP download — uses fetch so we can read the binary body with Bearer auth. */
 export async function downloadAudioZip(): Promise<void> {
   const token = getToken()
-  const res = await fetch(`${BASE}/api/settings/audio-storage/download-zip`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  await streamTrackedDownload({
+    url: `${BASE}/api/settings/audio-storage/download-zip`,
+    init: {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+    label: 'Audio Archive ZIP',
+    format: 'ZIP',
+    fallbackFilename: 'scanscribe_audio.zip',
+    mimeType: 'application/zip',
   })
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const body: unknown = await res.json()
-      if (body && typeof body === 'object' && 'detail' in body) {
-        const d = (body as { detail: unknown }).detail
-        detail = typeof d === 'string' ? d : String(d)
-      }
-    } catch {
-      // ignore
-    }
-    if (res.status === 401) {
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('username')
-    }
-    throw new ApiError(detail, res.status)
-  }
-  const blob = await res.blob()
-  const disposition = res.headers.get('Content-Disposition')
-  let filename = 'scanscribe_audio.zip'
-  if (disposition?.includes('filename=')) {
-    filename = disposition.split('filename=')[1].replace(/"/g, '').trim()
-  }
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
 }

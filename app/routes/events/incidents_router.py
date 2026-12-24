@@ -250,12 +250,16 @@ async def export_events_normalized_headers(
             ]
         )
 
-    payload = "\ufeff" + buf.getvalue()
+    payload_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
     fn = f"scanscribe_events_headers_{date.today().isoformat()}.csv"
     return StreamingResponse(
-        iter([payload.encode("utf-8")]),
+        iter([payload_bytes]),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{fn}"',
+            "Content-Length": str(len(payload_bytes)),
+            "X-Export-Count": str(len(rows)),
+        },
     )
 
 

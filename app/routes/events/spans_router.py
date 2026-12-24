@@ -540,13 +540,14 @@ def export_entities_csv(
             ])
             row_count += 1
 
-    buf.seek(0)
+    csv_bytes = buf.getvalue().encode("utf-8")
     filename = f"scanscribe_ner_{_slug_for_labels(labels)}_{date.today().isoformat()}.csv"
     return StreamingResponse(
-        iter([buf.getvalue()]),
+        iter([csv_bytes]),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Length": str(len(csv_bytes)),
             "X-Row-Count": str(row_count),
         },
     )

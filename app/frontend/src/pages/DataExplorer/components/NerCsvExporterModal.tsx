@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { downloadEntitiesCsv } from '@/lib/events'
+import { isExportCancelledError } from '@/lib/exportTracker'
+import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/context/ToastContext'
 import { errorMessage } from '@/types/api'
 
@@ -114,7 +116,7 @@ export function NerCsvExporterModal({
     setIsExporting(true)
     try {
       const useSelected = scope === 'selected' && selectedIds.size > 0
-      const { rowCount } = await downloadEntitiesCsv({
+      await downloadEntitiesCsv({
         labels: selectedLabels,
         ids: useSelected ? Array.from(selectedIds) : undefined,
         deduplicate,
@@ -131,10 +133,11 @@ export function NerCsvExporterModal({
         date_from: useSelected ? undefined : activeFilters.dateFrom || undefined,
         date_to: useSelected ? undefined : activeFilters.dateTo || undefined,
       })
-      addToast(`Exported ${rowCount.toLocaleString()} NER CSV rows`, 'success')
       onClose()
     } catch (err) {
-      addToast(errorMessage(err, 'NER CSV export failed'), 'error')
+      if (!isExportCancelledError(err)) {
+        addToast(errorMessage(err, 'NER CSV export failed'), 'error')
+      }
     } finally {
       setIsExporting(false)
     }
@@ -342,11 +345,12 @@ export function NerCsvExporterModal({
           </button>
           <button
             type="button"
-            className="ss-btn-primary h-9 px-4 text-xs cursor-pointer disabled:opacity-50"
+            className="ss-btn-primary inline-flex h-9 items-center gap-1.5 px-4 text-xs cursor-pointer disabled:opacity-50"
             onClick={() => void handleExport()}
             disabled={isExporting || selectedLabels.length === 0}
           >
-            {isExporting ? 'Generating CSV…' : 'Download CSV'}
+            {isExporting && <Spinner />}
+            <span>{isExporting ? 'Generating CSV…' : 'Download CSV'}</span>
           </button>
         </div>
       </div>

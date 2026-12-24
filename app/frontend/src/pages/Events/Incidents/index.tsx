@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { downloadEventsExportHeaders, eventsApi } from '@/lib/events'
+import { isExportCancelledError } from '@/lib/exportTracker'
+import { Spinner } from '@/components/ui/Spinner'
 import { logsApi } from '@/lib/logs'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { Icon } from '@/components/ui/Icon'
@@ -211,13 +213,24 @@ export function EventsIncidentsPage() {
     [filtered],
   )
 
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
+
   const downloadCsv = async () => {
-    await downloadEventsExportHeaders({
-      monitorId: monitor === 'all' ? undefined : monitor,
-      status: status === 'all' ? undefined : status,
-      dateFrom: dateFrom.trim() || undefined,
-      dateTo: dateTo.trim() || undefined,
-    })
+    setIsExportingCsv(true)
+    try {
+      await downloadEventsExportHeaders({
+        monitorId: monitor === 'all' ? undefined : monitor,
+        status: status === 'all' ? undefined : status,
+        dateFrom: dateFrom.trim() || undefined,
+        dateTo: dateTo.trim() || undefined,
+      })
+    } catch (e) {
+      if (!isExportCancelledError(e)) {
+        addToast(errorMessage(e, 'Failed to export events'), 'error')
+      }
+    } finally {
+      setIsExportingCsv(false)
+    }
   }
 
   const spanLinks = useMemo(
@@ -299,8 +312,14 @@ export function EventsIncidentsPage() {
           >
             Refresh
           </button>
-          <button type="button" className="ss-btn-ghost" onClick={() => void downloadCsv()}>
-            Download CSV
+          <button
+            type="button"
+            className="ss-btn-ghost inline-flex items-center gap-1.5 disabled:opacity-50"
+            disabled={isExportingCsv}
+            onClick={() => void downloadCsv()}
+          >
+            {isExportingCsv && <Spinner />}
+            <span>{isExportingCsv ? 'Exporting…' : 'Download CSV'}</span>
           </button>
         </div>
       </div>

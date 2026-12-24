@@ -344,11 +344,15 @@ async def export_logs_csv(
         )
     
     # Create response
-    output.seek(0)
+    csv_bytes = output.getvalue().encode("utf-8")
     return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=scanscribe_logs.csv"}
+        iter([csv_bytes]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=scanscribe_logs.csv",
+            "Content-Length": str(len(csv_bytes)),
+            "X-Export-Count": str(len(logs)),
+        },
     )
 
 
@@ -546,6 +550,7 @@ def bulk_download_logs(
 
         zf.writestr("metadata.csv", csv_buf.getvalue().encode("utf-8"))
 
+    content_length = buf.getbuffer().nbytes
     buf.seek(0)
     filename = f"scanscribe_audio_bulk_{date.today().isoformat()}.zip"
     return StreamingResponse(
@@ -553,6 +558,7 @@ def bulk_download_logs(
         media_type="application/zip",
         headers={
             "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Length": str(content_length),
             "X-Export-Count": str(len(logs)),
             "X-Audio-Count": str(audio_count),
         },
@@ -672,6 +678,7 @@ def export_dataset(
 
         zf.writestr("metadata.csv", metadata_csv.getvalue().encode("utf-8"))
 
+    content_length = buf.getbuffer().nbytes
     buf.seek(0)
     filename = f"whisper_dataset_{date.today().isoformat()}.zip"
     return StreamingResponse(
@@ -679,6 +686,7 @@ def export_dataset(
         media_type="application/zip",
         headers={
             "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Length": str(content_length),
             "X-Export-Count": str(len(metadata)),
         },
     )

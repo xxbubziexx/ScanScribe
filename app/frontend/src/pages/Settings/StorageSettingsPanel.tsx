@@ -12,6 +12,8 @@ import {
   type AudioStorageStats,
 } from '@/lib/settings'
 import { InfoTooltip } from '@/components/ui/InfoTooltip'
+import { Spinner } from '@/components/ui/Spinner'
+import { isExportCancelledError } from '@/lib/exportTracker'
 import { errorMessage } from '@/types/api'
 
 const ADV_MODE_STORAGE_KEY = 'scanscribe.storage.advancedMode'
@@ -239,9 +241,13 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
     setZipLoading(true)
     try {
       await downloadAudioZip()
-      setOverviewFeedback({ text: 'ZIP download started.', tone: 'ok' })
+      setOverviewFeedback({ text: 'ZIP download complete.', tone: 'ok' })
     } catch (err: unknown) {
-      setOverviewFeedback({ text: errorMessage(err, 'Download failed'), tone: 'err' })
+      if (isExportCancelledError(err)) {
+        setOverviewFeedback({ text: 'Export cancelled.', tone: 'ok' })
+      } else {
+        setOverviewFeedback({ text: errorMessage(err, 'Download failed'), tone: 'err' })
+      }
     } finally {
       setZipLoading(false)
     }
@@ -427,11 +433,12 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="ss-btn-primary"
+                    className="ss-btn-primary inline-flex items-center gap-1.5"
                     disabled={zipLoading}
                     onClick={() => void onDownloadZip()}
                   >
-                    {zipLoading ? 'Creating ZIP…' : 'Download ZIP'}
+                    {zipLoading && <Spinner />}
+                    <span>{zipLoading ? 'Creating ZIP…' : 'Download ZIP'}</span>
                   </button>
                   <button
                     type="button"
@@ -890,11 +897,12 @@ export function StorageSettingsPanel({ isAdmin }: StorageSettingsPanelProps) {
               </button>
               <button
                 type="button"
-                className="ss-btn-primary"
+                className="ss-btn-primary inline-flex items-center gap-1.5"
                 disabled={zipLoading}
                 onClick={() => void onDownloadZip()}
               >
-                {zipLoading ? 'Creating ZIP…' : 'Download all as ZIP'}
+                {zipLoading && <Spinner />}
+                <span>{zipLoading ? 'Creating ZIP…' : 'Download all as ZIP'}</span>
               </button>
               <button
                 type="button"

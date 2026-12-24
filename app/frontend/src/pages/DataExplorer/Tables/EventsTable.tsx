@@ -2,6 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { downloadEventsExportHeaders, eventsApi } from '@/lib/events'
+import { isExportCancelledError } from '@/lib/exportTracker'
+import { Spinner } from '@/components/ui/Spinner'
 import { logsApi } from '@/lib/logs'
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { errorMessage } from '@/types/api'
@@ -314,9 +316,10 @@ export function EventsTable() {
         dateFrom: dateFrom.trim() || undefined,
         dateTo: dateTo.trim() || undefined,
       })
-      addToast('Events exported successfully', 'success')
     } catch (e) {
-      addToast(errorMessage(e, 'Failed to export events'), 'error')
+      if (!isExportCancelledError(e)) {
+        addToast(errorMessage(e, 'Failed to export events'), 'error')
+      }
     } finally {
       setIsExporting(false)
     }
@@ -388,11 +391,12 @@ export function EventsTable() {
           />
           <button
             type="button"
-            className="ss-btn-ghost h-8 px-3 text-xs cursor-pointer"
+            className="ss-btn-ghost inline-flex h-8 items-center gap-1.5 px-3 text-xs cursor-pointer disabled:opacity-50"
             disabled={isExporting}
             onClick={() => void handleExport()}
           >
-            {isExporting ? 'Exporting…' : 'Export CSV'}
+            {isExporting && <Spinner />}
+            <span>{isExporting ? 'Exporting…' : 'Export CSV'}</span>
           </button>
         </div>
       </div>

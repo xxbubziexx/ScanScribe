@@ -20,6 +20,10 @@ import { MobileLogCard } from './components/MobileLogCard'
 import { ColResizeHandle, useResizableColumns } from '@/pages/DataExplorer/hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '@/pages/DataExplorer/components/WorkbenchRefreshControl'
 import { RadioLoader } from '@/components/ui/RadioLoader'
+import { SearchHistoryInput } from '@/components/ui/SearchHistoryInput'
+import { Spinner } from '@/components/ui/Spinner'
+import { isExportCancelledError } from '@/lib/exportTracker'
+import { TRANSMISSIONS_SEARCH_HISTORY_KEY, useSearchHistory } from '@/hooks/useSearchHistory'
 
 const DEFAULT_COL_WIDTHS = {
   time: 155,
@@ -62,6 +66,12 @@ export function DatabasePage() {
 
   const [searchInput, setSearchInput] = useState(() => searchParams.get('search') ?? '')
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('search') ?? '')
+  const {
+    history: searchHistory,
+    recordSearch,
+    removeEntry: removeSearchEntry,
+    clearHistory: clearSearchHistory,
+  } = useSearchHistory(TRANSMISSIONS_SEARCH_HISTORY_KEY)
   const [selectedTalkgroups, setSelectedTalkgroups] = useState<string[]>(() =>
     searchParams
       .getAll('talkgroup')
@@ -119,6 +129,7 @@ export function DatabasePage() {
     resetAll: resetColWidths,
   } = useResizableColumns<TransmissionsCol>('transmissions', DEFAULT_COL_WIDTHS)
   const [isDownloadingZip, setIsDownloadingZip] = useState(false)
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -276,19 +287,18 @@ export function DatabasePage() {
     if (selectedIds.size === 0) return
     setIsDownloadingZip(true)
     try {
-      const { exportCount, audioCount } = await downloadBulkAudioZip(Array.from(selectedIds))
-      addToast(
-        `Downloaded ZIP (${exportCount} log${exportCount === 1 ? '' : 's'}, ${audioCount} audio file${audioCount === 1 ? '' : 's'})`,
-        'success',
-      )
+      await downloadBulkAudioZip(Array.from(selectedIds))
     } catch (e) {
-      addToast(errorMessage(e, 'Bulk ZIP download failed'), 'error')
+      if (!isExportCancelledError(e)) {
+        addToast(errorMessage(e, 'Bulk ZIP download failed'), 'error')
+      }
     } finally {
       setIsDownloadingZip(false)
     }
   }
 
   const onExport = async () => {
+    setIsExportingCsv(true)
     try {
       await downloadLogsExport({
         search: debouncedSearch,
@@ -298,9 +308,12 @@ export function DatabasePage() {
         dateFrom,
         dateTo,
       })
-      addToast('CSV export started', 'success')
     } catch (e) {
-      addToast(errorMessage(e, 'Export failed'), 'error')
+      if (!isExportCancelledError(e)) {
+        addToast(errorMessage(e, 'Export failed'), 'error')
+      }
+    } finally {
+      setIsExportingCsv(false)
     }
   }
 
@@ -366,11 +379,12 @@ export function DatabasePage() {
           />
           <button
             type="button"
-            className="ss-btn-ghost h-8 px-3 text-xs cursor-pointer"
+            className="ss-btn-ghost inline-flex h-8 items-center gap-1.5 px-3 text-xs cursor-pointer disabled:opacity-50"
             onClick={onExport}
-            disabled={query.isFetching}
+            disabled={query.isFetching || isExportingCsv}
           >
-            Export CSV
+            {isExportingCsv && <Spinner />}
+            <span>{isExportingCsv ? 'Exporting…' : 'Export CSV'}</span>
           </button>
         </div>
       </div>
@@ -380,14 +394,22 @@ export function DatabasePage() {
           <label className="ss-form-label" htmlFor="db-search">
             Search
           </label>
-          <input
+          <SearchHistoryInput
             id="db-search"
             type="search"
-            className="ss-input h-8 text-xs"
+            variant="workbench"
+            inputClassName="ss-input h-8 text-xs"
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={setSearchInput}
+            onCommit={(next) => {
+              setSearchInput(next)
+              setDebouncedSearch(next)
+            }}
+            history={searchHistory}
+            onRecordHistory={recordSearch}
+            onRemoveHistory={removeSearchEntry}
+            onClearHistory={clearSearchHistory}
             placeholder="Transcript, filename, talkgroup…"
-            autoComplete="off"
           />
         </div>
 
@@ -483,11 +505,12 @@ export function DatabasePage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="ss-btn-primary h-7 px-3 text-xs cursor-pointer disabled:opacity-50"
+              className="ss-btn-primary inline-flex h-7 items-center gap-1.5 px-3 text-xs cursor-pointer disabled:opacity-50"
               onClick={() => void onBulkDownloadZip()}
               disabled={isDownloadingZip}
             >
-              {isDownloadingZip ? 'Building ZIP…' : `Download ZIP (${selectedIds.size})`}
+              {isDownloadingZip && <Spinner />}
+              <span>{isDownloadingZip ? 'Building ZIP…' : `Download ZIP (${selectedIds.size})`}</span>
             </button>
             {isAdmin && (
               <button

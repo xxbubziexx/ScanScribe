@@ -1,4 +1,5 @@
 import { request } from '@/lib/api'
+import { streamTrackedDownload, triggerBlobDownload } from '@/lib/exportTracker'
 import { ApiError } from '@/types/api'
 import type { LogsListResponse } from '@/types/logs'
 
@@ -51,35 +52,6 @@ function buildListParams(args: {
   sp.set('sort_by', args.sortBy)
   if (args.sortOrder) sp.set('sort_order', args.sortOrder)
   return sp
-}
-
-async function parseErrorResponse(res: Response): Promise<never> {
-  let detail = `${res.status} ${res.statusText}`
-  try {
-    const body: unknown = await res.json()
-    if (body && typeof body === 'object' && 'detail' in body) {
-      const d = (body as { detail: unknown }).detail
-      detail = typeof d === 'string' ? d : String(d)
-    }
-  } catch {
-    // ignore parse errors
-  }
-  if (res.status === 401) {
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('username')
-  }
-  throw new ApiError(detail, res.status)
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
 }
 
 export const logsApi = {
@@ -139,14 +111,23 @@ export async function downloadLogsExport(args: {
   if (args.dateTo) sp.set('date_to', args.dateTo)
   if (args.is_reviewed !== undefined) sp.set('is_reviewed', String(args.is_reviewed))
   const token = getToken()
-  const res = await fetch(`${BASE}/api/logs/export?${sp.toString()}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  await streamTrackedDownload({
+    url: `${BASE}/api/logs/export?${sp.toString()}`,
+    init: {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+    label: 'Transmissions CSV',
+    format: 'CSV',
+    fallbackFilename: 'scanscribe_logs.csv',
+    mimeType: 'text/csv; charset=utf-8',
+    buildSummary: (res) => {
+      const count = Number(res.headers.get('X-Export-Count') ?? '')
+      if (Number.isFinite(count) && count >= 0) {
+        return `${count.toLocaleString()} row${count === 1 ? '' : 's'}`
+      }
+      return null
+    },
   })
-  if (!res.ok) {
-    await parseErrorResponse(res)
-  }
-  const blob = await res.blob()
-  triggerBlobDownload(blob, 'scanscribe_logs.csv')
 }
 
 /** Download selected log entries as a ZIP containing audio/ files and metadata.csv. */
@@ -154,57 +135,52 @@ export async function downloadBulkAudioZip(
   ids: number[],
 ): Promise<{ exportCount: number; audioCount: number }> {
   const token = getToken()
-  const res = await fetch(`${BASE}/api/logs/bulk-download`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const { res } = await streamTrackedDownload({
+    url: `${BASE}/api/logs/bulk-download`,
+    init: {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ids }),
     },
-    body: JSON.stringify({ ids }),
+    label: `Bulk Audio ZIP (${ids.length})`,
+    format: 'ZIP',
+    fallbackFilename: `scanscribe_audio_bulk_${new Date().toISOString().slice(0, 10)}.zip`,
+    mimeType: 'application/zip',
+    initialSummary: `${ids.length.toLocaleString()} selected`,
+    buildSummary: (response) => {
+      const exp = Number(response.headers.get('X-Export-Count') ?? ids.length) || ids.length
+      const aud = Number(response.headers.get('X-Audio-Count') ?? 0) || 0
+      return `${exp.toLocaleString()} log${exp === 1 ? '' : 's'}, ${aud.toLocaleString()} audio`
+    },
   })
-  if (!res.ok) {
-    await parseErrorResponse(res)
-  }
   const exportCount = Number(res.headers.get('X-Export-Count') ?? ids.length) || ids.length
   const audioCount = Number(res.headers.get('X-Audio-Count') ?? 0) || 0
-  const disp = res.headers.get('Content-Disposition') ?? ''
-  const match = /filename=([^;]+)/i.exec(disp)
-  const filename = match ? match[1].replace(/["']/g, '').trim() : `scanscribe_audio_bulk_${new Date().toISOString().slice(0, 10)}.zip`
-  const blob = await res.blob()
-  triggerBlobDownload(blob, filename)
   return { exportCount, audioCount }
 }
 
 export async function downloadDatasetExport(): Promise<void> {
   const token = getToken()
-  const res = await fetch(`${BASE}/api/logs/export-dataset`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const body: unknown = await res.json()
-      if (body && typeof body === 'object' && 'detail' in body) {
-        const d = (body as { detail: unknown }).detail
-        detail = typeof d === 'string' ? d : String(d)
+  await streamTrackedDownload({
+    url: `${BASE}/api/logs/export-dataset`,
+    init: {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+    label: 'Whisper Dataset ZIP',
+    format: 'ZIP',
+    fallbackFilename: `whisper_dataset_${new Date().toISOString().split('T')[0]}.zip`,
+    mimeType: 'application/zip',
+    buildSummary: (res) => {
+      const count = Number(res.headers.get('X-Export-Count') ?? '')
+      if (Number.isFinite(count) && count >= 0) {
+        return `${count.toLocaleString()} clip${count === 1 ? '' : 's'}`
       }
-    } catch {
-      // ignore
-    }
-    if (res.status === 401) {
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('username')
-    }
-    throw new ApiError(detail, res.status)
-  }
-  const blob = await res.blob()
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `whisper_dataset_${new Date().toISOString().split('T')[0]}.zip`
-  a.click()
-  URL.revokeObjectURL(url)
+      return null
+    },
+  })
 }
 
 export async function downloadAudioFile(audioPath: string, filename?: string): Promise<void> {
@@ -217,15 +193,8 @@ export async function downloadAudioFile(audioPath: string, filename?: string): P
     throw new ApiError(`Failed to download audio file (${res.status})`, res.status)
   }
   const blob = await res.blob()
-  const blobUrl = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = blobUrl
   const finalFilename = filename || audioPath.split('/').pop() || 'audio.mp3'
-  a.download = finalFilename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(blobUrl)
+  triggerBlobDownload(blob, finalFilename)
 }
 
 export { buildListParams }

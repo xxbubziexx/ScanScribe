@@ -948,4 +948,50 @@ describe('Database Workbench Suite', () => {
     })
     dsRender.unmount()
   })
+
+  it('records search history on DatabasePage and re-applies selected history entry', async () => {
+    window.localStorage.removeItem('scanscribe_search_history_transmissions')
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-24'] })
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['Fire Dispatch'] })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 0,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [],
+    })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    const searchInput = await screen.findByLabelText('Search')
+    fireEvent.change(searchInput, { target: { value: 'Pottery Road' } })
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: 'Pottery Road' }),
+      )
+    })
+
+    fireEvent.change(searchInput, { target: { value: '' } })
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '' }),
+      )
+    })
+
+    fireEvent.focus(searchInput)
+    const option = await screen.findByRole('option', { name: /Pottery Road/i })
+    fireEvent.click(option)
+
+    expect((searchInput as HTMLInputElement).value).toBe('Pottery Road')
+    await waitFor(() => {
+      expect(buildListParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: 'Pottery Road' }),
+      )
+    })
+    window.localStorage.removeItem('scanscribe_search_history_transmissions')
+  })
 })

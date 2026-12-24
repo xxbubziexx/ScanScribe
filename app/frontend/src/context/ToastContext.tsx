@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { ExportStatusDock } from '@/components/ui/ExportStatusDock'
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error'
 
@@ -72,11 +73,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ toasts, addToast, removeToast }}>
       {children}
-      {/* Toast portal */}
+      {/* Toast & Export Status portal */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed bottom-6 right-6 z-50 flex flex-col gap-2 w-80"
+        className="pointer-events-none fixed bottom-6 right-6 z-50 flex flex-col gap-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)]"
       >
+        <div className="pointer-events-auto">
+          <ExportStatusDock />
+        </div>
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto">
             <ToastItem toast={t} onRemove={removeToast} />

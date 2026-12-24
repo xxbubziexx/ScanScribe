@@ -300,6 +300,7 @@ def test_logs_talkgroup_filter_and_bulk_zip_download(db_ctx, tmp_path):
 
     assert r_zip.status_code == 200
     assert r_zip.headers["content-type"] == "application/zip"
+    assert int(r_zip.headers["content-length"]) == len(r_zip.content)
     assert r_zip.headers["x-export-count"] == "2"
     assert r_zip.headers["x-audio-count"] == "1"
 
@@ -331,6 +332,7 @@ def test_entities_csv_export_all_modes(db_ctx, tmp_path):
         json={"labels": ["ADDRESS"], "deduplicate": False, "include_context": False},
     )
     assert r1.status_code == 200
+    assert int(r1.headers["content-length"]) == len(r1.content)
     assert r1.headers["x-row-count"] == "2"
     rows1 = list(csv.reader(io.StringIO(r1.text)))
     assert rows1[0] == ["raw"]
@@ -517,6 +519,8 @@ def test_logs_multi_talkgroup_filter_and_export(db_ctx):
     # Export CSV respects multiple talkgroups
     r_export = client.get("/api/logs/export", params=[("talkgroup", "FIRE-DISP"), ("talkgroup", "EMS-TAC")])
     assert r_export.status_code == 200
+    assert int(r_export.headers["content-length"]) == len(r_export.content)
+    assert r_export.headers["x-export-count"] == "2"
     csv_rows = list(csv.reader(io.StringIO(r_export.text)))
     assert len(csv_rows) == 3  # header + 2 matching rows
     exported_tgs = {row[2] for row in csv_rows[1:]}
