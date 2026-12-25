@@ -202,6 +202,8 @@ def _infer_legacy_revision_from_schema(
                     "extra_metadata",
                 }.issubset(get_cols("log_entries")):
                     rev = "d4f9a2b81c03"
+                    if "reprocess_jobs" in tables:
+                        rev = "e5a1b3c79d20"
 
     return rev
 

@@ -1,7 +1,12 @@
 import { request } from '@/lib/api'
 import { streamTrackedDownload, triggerBlobDownload } from '@/lib/exportTracker'
 import { ApiError } from '@/types/api'
-import type { LogsListResponse } from '@/types/logs'
+import type {
+  LogsListResponse,
+  ReprocessEnqueueResponse,
+  ReprocessRequest,
+  ReprocessStatusResponse,
+} from '@/types/logs'
 
 const BASE = import.meta.env.VITE_API_BASE ?? ''
 
@@ -89,6 +94,22 @@ export const logsApi = {
       `/api/logs/${id}`,
       { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ corrected_transcript }) }
     ),
+
+  reprocess: (payload: ReprocessRequest) =>
+    request<ReprocessEnqueueResponse>('/api/logs/reprocess', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  reprocessStatus: () => request<ReprocessStatusResponse>('/api/logs/reprocess/status'),
+
+  cancelReprocess: (logIds?: number[]) =>
+    request<{ cancelled: number }>('/api/logs/reprocess/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(logIds && logIds.length > 0 ? { log_ids: logIds } : {}),
+    }),
 }
 
 /** Stream CSV export with current filter params (no pagination). */

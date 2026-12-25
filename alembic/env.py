@@ -12,6 +12,7 @@ from app.db_backup import infer_legacy_alembic_revision_from_connection
 from app.models import (  # noqa: F401
     User,
     LogEntry,
+    ReprocessJob,
     HourSummary,
     Monitor,
     Event,

@@ -12,10 +12,11 @@ from typing import Optional, Dict
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..database import SessionLocal, LogsSessionLocal, EventsSessionLocal
+from ..database import SessionLocal, LogsSessionLocal, EventsSessionLocal, utcnow
 from ..models.log_entry import LogEntry
+from ..models.reprocess_job import ReprocessJob
 from ..utils.audio_file_ops import safe_async_unlink
-from ..utils.audio_paths import NOT_SAVED, unique_shard_target
+from ..utils.audio_paths import NOT_SAVED, is_saved, resolve_audio_file, unique_shard_target
 from .metadata_engine import extract_file_metadata
 from .transcription_engine import get_engine
 from .websocket import websocket_manager
@@ -25,6 +26,7 @@ from .events_worker import (
     is_events_pipeline_active,
     normalize_talkgroup_key,
     process_transcript_for_monitor,
+    refresh_local_ner_for_log,
 )
 from .redaction_service import redact_ssn
 
@@ -213,6 +215,9 @@ class QueueProcessor:
                 self.running = False
                 return
         self.model_load_error = None
+
+        # Recover any reprocess jobs left mid-flight by a previous restart
+        await asyncio.to_thread(self._reset_stale_reprocess_jobs)
         
         # Start processing loop
         from .task_manager import task_manager
@@ -256,14 +261,18 @@ class QueueProcessor:
                     await asyncio.sleep(1)
                     continue
                 
-                # Get next file from queue
+                # Get next file from queue (live ingest ALWAYS has strict priority)
                 audio_file = self._get_next_file()
                 
                 if audio_file:
                     await self._process_file(audio_file)
                 else:
-                    # No files, wait before checking again
-                    await asyncio.sleep(2)
+                    reprocess_job_id = await asyncio.to_thread(self._get_next_reprocess_job_id)
+                    if reprocess_job_id is not None:
+                        await self._process_reprocess_job(reprocess_job_id)
+                    else:
+                        # No live or reprocess jobs, wait before checking again
+                        await asyncio.sleep(2)
                 
             except Exception as e:
                 logger.error(f"❌ Error in processing loop: {e}")
@@ -575,6 +584,179 @@ class QueueProcessor:
             self.engine.release_gpu_memory()
             self.engine.release_memory()
             db.close()
+
+    def _reset_stale_reprocess_jobs(self) -> int:
+        """Reset any reprocess jobs stuck in 'running' back to 'queued' on startup."""
+        db = LogsSessionLocal()
+        try:
+            stale = db.query(ReprocessJob).filter(ReprocessJob.status == "running").all()
+            if not stale:
+                return 0
+            for job in stale:
+                job.status = "queued"
+                job.started_at = None
+            db.commit()
+            logger.info("Reset %d stale running reprocess job(s) back to queued", len(stale))
+            return len(stale)
+        except Exception as e:
+            db.rollback()
+            logger.warning("Failed resetting stale reprocess jobs: %s", e)
+            return 0
+        finally:
+            db.close()
+
+    def _get_next_reprocess_job_id(self) -> Optional[int]:
+        """Return oldest queued ReprocessJob ID, or None if queue is empty."""
+        db = LogsSessionLocal()
+        try:
+            row = (
+                db.query(ReprocessJob.id)
+                .filter(ReprocessJob.status == "queued")
+                .order_by(ReprocessJob.created_at.asc(), ReprocessJob.id.asc())
+                .first()
+            )
+            return int(row[0]) if row else None
+        except Exception as e:
+            logger.debug("Could not poll reprocess_jobs: %s", e)
+            return None
+        finally:
+            db.close()
+
+    async def _process_reprocess_job(self, job_id: int) -> None:
+        """Re-transcribe a single archived LogEntry in place when live ingest is idle."""
+        db = LogsSessionLocal()
+        log_id: Optional[int] = None
+        final_status = "failed"
+        try:
+            job = db.query(ReprocessJob).filter(ReprocessJob.id == job_id).first()
+            if not job or job.status != "queued":
+                return
+
+            log_id = int(job.log_entry_id)
+            log = (
+                db.query(LogEntry)
+                .filter(LogEntry.id == log_id, LogEntry.is_deleted.is_not(True))
+                .first()
+            )
+            if not log:
+                job.status = "failed"
+                job.error = "Log entry not found or deleted"
+                job.completed_at = utcnow()
+                db.commit()
+                return
+
+            if not is_saved(log.audio_path):
+                job.status = "failed"
+                job.error = "Audio file not saved"
+                job.completed_at = utcnow()
+                db.commit()
+                return
+
+            audio_file = resolve_audio_file(log.audio_path, self.audio_storage)
+            if not audio_file or not audio_file.is_file():
+                job.status = "failed"
+                job.error = "Audio file not found on disk"
+                job.completed_at = utcnow()
+                db.commit()
+                return
+
+            job.status = "running"
+            job.started_at = utcnow()
+            job.error = None
+            job.previous_transcript = log.transcript
+            job.previous_confidence = log.confidence
+            db.commit()
+
+            await self.websocket_manager.broadcast({
+                "type": "reprocess_update",
+                "data": {"job_id": job_id, "log_entry_id": log_id, "status": "running"},
+            })
+
+            logger.info("Reprocessing log #%s (%s)", log_id, log.filename)
+            result = await asyncio.to_thread(self.engine.transcribe, audio_file)
+
+            if result:
+                speech_only_path = result.get("speech_only_audio_path")
+                if speech_only_path and Path(speech_only_path).resolve() != audio_file.resolve():
+                    await safe_async_unlink(speech_only_path)
+
+            if not result:
+                engine_error = getattr(self.engine, "last_error", None)
+                detail = (
+                    engine_error.strip()[:250]
+                    if isinstance(engine_error, str) and engine_error.strip()
+                    else "Transcription returned empty"
+                )
+                job.status = "failed"
+                job.error = detail
+                job.completed_at = utcnow()
+                db.commit()
+                logger.error("Reprocess failed for log #%s: %s", log_id, detail)
+                return
+
+            raw_transcript = result.get("transcript") or ""
+            clean_transcript = redact_ssn(raw_transcript) if raw_transcript else ""
+
+            log.transcript = clean_transcript
+            log.confidence = result.get("confidence", 0.0)
+            log.language = result.get("language", log.language)
+            log.model_used = self.config.model.name
+            log.processing_time = result.get("processing_time", 0.0)
+
+            job.status = "completed"
+            job.error = None
+            job.completed_at = utcnow()
+            db.commit()
+            final_status = "completed"
+            logger.info(
+                "Reprocessed log #%s (%s) — conf=%.2f",
+                log_id,
+                log.filename,
+                float(log.confidence or 0.0),
+            )
+
+            if job.refresh_ner and clean_transcript.strip().upper() != "VAD_REJECTED":
+                try:
+                    await asyncio.to_thread(
+                        refresh_local_ner_for_log,
+                        log.id,
+                        log.talkgroup or "",
+                        clean_transcript,
+                        log.timestamp,
+                    )
+                except Exception as ner_exc:
+                    logger.warning(
+                        "Local NER refresh failed after reprocessing log #%s: %s",
+                        log_id,
+                        ner_exc,
+                        exc_info=True,
+                    )
+        except Exception as e:
+            logger.error("Reprocess job #%s failed: %s", job_id, e, exc_info=True)
+            db.rollback()
+            try:
+                job = db.query(ReprocessJob).filter(ReprocessJob.id == job_id).first()
+                if job and job.status in ("queued", "running"):
+                    job.status = "failed"
+                    job.error = str(e)[:250]
+                    job.completed_at = utcnow()
+                    db.commit()
+            except Exception as inner_err:
+                logger.warning("Failed persisting reprocess error state for job #%s: %s", job_id, inner_err)
+            self.engine.release_gpu_memory()
+            self.engine.release_memory()
+        finally:
+            self.engine.release_gpu_memory()
+            self.engine.release_memory()
+            db.close()
+            if log_id is not None:
+                try:
+                    await self.websocket_manager.broadcast({
+                        "type": "reprocess_update",
+                        "data": {"job_id": job_id, "log_entry_id": log_id, "status": final_status},
+                    })
+                except Exception as ws_err:
+                    logger.debug("Could not broadcast reprocess_update: %s", ws_err)
 
 
 # Global processor instance

@@ -407,6 +407,13 @@ def test_infer_legacy_alembic_revision_fingerprints_all_versions(tmp_path: Path)
     c.close()
     assert db_backup.infer_legacy_alembic_revision(base_db) == "d4f9a2b81c03"
 
+    # + Reprocess jobs table -> e5a1b3c79d20
+    c = sqlite3.connect(str(base_db))
+    c.execute("CREATE TABLE reprocess_jobs (id INTEGER PRIMARY KEY);")
+    c.commit()
+    c.close()
+    assert db_backup.infer_legacy_alembic_revision(base_db) == "e5a1b3c79d20"
+
 
 def test_run_safe_migration_stamps_and_upgrades_unstamped_v2_1_db(tmp_path: Path):
     """End-to-end: unstamped v2.1.x DB gets backed up, stamped b7d41c9e2a15, and upgraded to head."""
@@ -459,7 +466,12 @@ def test_run_safe_migration_stamps_and_upgrades_unstamped_v2_1_db(tmp_path: Path
     conn = sqlite3.connect(str(db_path))
     try:
         revs = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version;").fetchall()]
-        assert revs == ["d4f9a2b81c03"]
+        assert revs == ["e5a1b3c79d20"]
+
+        tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()
+        }
+        assert "reprocess_jobs" in tables
 
         log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries);").fetchall()}
         assert {"radio_id", "radio_alias", "system_name", "tgid", "frequency", "extra_metadata"}.issubset(log_cols)
@@ -578,7 +590,12 @@ def test_plain_alembic_upgrade_head_recovers_empty_alembic_version_v2_1_db(tmp_p
     conn = sqlite3.connect(str(db_path))
     try:
         revs = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version;").fetchall()]
-        assert revs == ["d4f9a2b81c03"]
+        assert revs == ["e5a1b3c79d20"]
+
+        tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()
+        }
+        assert "reprocess_jobs" in tables
 
         log_cols = {r[1] for r in conn.execute("PRAGMA table_info(log_entries);").fetchall()}
         assert {"radio_id", "radio_alias", "system_name", "tgid", "frequency", "extra_metadata"}.issubset(log_cols)

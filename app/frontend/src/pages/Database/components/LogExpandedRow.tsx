@@ -24,9 +24,18 @@ function confidenceTone(confidence: number | null | undefined): string {
 export interface LogExpandedRowProps {
   row: LogListEntry
   showUnreview?: boolean
+  isAdmin?: boolean
+  reprocessState?: 'running' | 'queued' | null
+  onScheduleReprocess?: (row: LogListEntry) => void
 }
 
-export function LogExpandedRow({ row, showUnreview = false }: LogExpandedRowProps) {
+export function LogExpandedRow({
+  row,
+  showUnreview = false,
+  isAdmin = false,
+  reprocessState = null,
+  onScheduleReprocess,
+}: LogExpandedRowProps) {
   const hasAudio = !!row.audio_path && row.audio_path !== 'file not saved'
   const audioSrc = hasAudio ? `/${row.audio_path}` : ''
   const ts = row.timestamp
@@ -263,6 +272,29 @@ export function LogExpandedRow({ row, showUnreview = false }: LogExpandedRowProp
                 >
                   {copied ? 'Copied' : 'Copy'}
                 </button>
+                {isAdmin && onScheduleReprocess && (
+                  <button
+                    type="button"
+                    className="ss-btn-ghost inline-flex h-6 items-center justify-center px-2.5 py-0 text-[11px] leading-none text-amber-300 border-amber-500/30 hover:bg-amber-500/15 hover:text-amber-200 cursor-pointer disabled:opacity-40"
+                    onClick={() => onScheduleReprocess(row)}
+                    disabled={!hasAudio || reprocessState !== null}
+                    title={
+                      !hasAudio
+                        ? 'No saved audio file on disk'
+                        : reprocessState === 'running'
+                          ? 'Currently reprocessing'
+                          : reprocessState === 'queued'
+                            ? 'Queued for reprocessing'
+                            : 'Queue this clip for idle-priority Whisper reprocessing'
+                    }
+                  >
+                    {reprocessState === 'running'
+                      ? 'Reprocessing…'
+                      : reprocessState === 'queued'
+                        ? 'Queued'
+                        : 'Schedule Reprocess'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="ss-btn-primary inline-flex h-6 items-center justify-center px-2.5 py-0 text-[11px] leading-none cursor-pointer"

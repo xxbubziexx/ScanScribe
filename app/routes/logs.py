@@ -3,7 +3,7 @@ import logging
 import re
 import zipfile
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import io
 import csv
@@ -15,16 +15,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
 
 from ..config import get_settings
-from ..database import get_logs_db
+from ..database import get_logs_db, utcnow
 from ..models.user import User
 from ..models.event import SpanStore
 from ..models.log_entry import LogEntry
+from ..models.reprocess_job import ReprocessJob
 from ..services.metadata_engine import (
     extract_log_export_values,
     get_export_csv_field_items,
     get_metadata_config,
     serialize_log_radio_metadata,
 )
+from ..services.queue_processor import get_processor
 from ..services.redaction_service import redact_ssn
 from ..services.retention import delete_log_entry_dependents
 from ..utils.audio_paths import NOT_SAVED, is_saved, resolve_audio_file
@@ -368,6 +370,260 @@ async def clear_reviewed_dataset(
     )
     db.commit()
     return {"success": True, "count": updated_count, "message": f"Cleared {updated_count} spans from dataset"}
+
+
+class ReprocessLogsRequest(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=500)
+    refresh_ner: bool = True
+    skip_reviewed: bool = True
+
+
+class ReprocessEnqueueResponse(BaseModel):
+    queued: int
+    queued_ids: List[int]
+    already_queued: int
+    skipped_no_audio: int
+    skipped_reviewed: int
+    skipped_missing: int
+
+
+class ReprocessJobSummary(BaseModel):
+    id: int
+    log_entry_id: int
+    filename: Optional[str] = None
+    talkgroup: Optional[str] = None
+    status: str
+    refresh_ner: bool
+    error: Optional[str] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+
+
+class ReprocessStatusResponse(BaseModel):
+    queued: int
+    running: int
+    completed_recent: int
+    failed_recent: int
+    live_queue_count: int
+    processor_running: bool
+    processor_paused: bool
+    active_job: Optional[ReprocessJobSummary] = None
+    queued_log_ids: List[int]
+    recent_failures: List[ReprocessJobSummary]
+
+
+class ReprocessCancelRequest(BaseModel):
+    log_ids: Optional[List[int]] = None
+
+
+def _serialize_reprocess_job(job: ReprocessJob, log: Optional[LogEntry]) -> ReprocessJobSummary:
+    return ReprocessJobSummary(
+        id=int(job.id),
+        log_entry_id=int(job.log_entry_id),
+        filename=(log.filename if log else None),
+        talkgroup=(log.talkgroup if log else None),
+        status=str(job.status),
+        refresh_ner=bool(job.refresh_ner),
+        error=job.error,
+        created_at=(job.created_at.isoformat() if job.created_at else None),
+        started_at=(job.started_at.isoformat() if job.started_at else None),
+        completed_at=(job.completed_at.isoformat() if job.completed_at else None),
+    )
+
+
+@router.post("/reprocess", response_model=ReprocessEnqueueResponse)
+async def enqueue_reprocess_logs(
+    request: ReprocessLogsRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_logs_db),
+):
+    """Queue archived log entries for idle-priority Whisper reprocessing. Admin only."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    unique_ids = list(dict.fromkeys(int(i) for i in request.ids if i is not None))
+    output_dir = Path(get_settings().output_dir)
+
+    logs_by_id = {
+        int(row.id): row
+        for row in db.query(LogEntry)
+        .filter(LogEntry.id.in_(unique_ids), LogEntry.is_deleted.is_not(True))
+        .all()
+    }
+    active_log_ids = {
+        int(row[0])
+        for row in db.query(ReprocessJob.log_entry_id)
+        .filter(
+            ReprocessJob.log_entry_id.in_(unique_ids),
+            ReprocessJob.status.in_(["queued", "running"]),
+        )
+        .all()
+    }
+
+    queued_ids: List[int] = []
+    already_queued = 0
+    skipped_no_audio = 0
+    skipped_reviewed = 0
+    skipped_missing = 0
+
+    for log_id in unique_ids:
+        log = logs_by_id.get(log_id)
+        if not log:
+            skipped_missing += 1
+            continue
+        if log_id in active_log_ids:
+            already_queued += 1
+            continue
+        if request.skip_reviewed and bool(log.is_reviewed):
+            skipped_reviewed += 1
+            continue
+        if not is_saved(log.audio_path):
+            skipped_no_audio += 1
+            continue
+        resolved = resolve_audio_file(log.audio_path, output_dir)
+        if not resolved or not resolved.is_file():
+            skipped_no_audio += 1
+            continue
+
+        db.add(
+            ReprocessJob(
+                log_entry_id=log_id,
+                status="queued",
+                refresh_ner=bool(request.refresh_ner),
+                requested_by=current_user.username,
+            )
+        )
+        queued_ids.append(log_id)
+        active_log_ids.add(log_id)
+
+    if queued_ids:
+        db.commit()
+
+    return ReprocessEnqueueResponse(
+        queued=len(queued_ids),
+        queued_ids=queued_ids,
+        already_queued=already_queued,
+        skipped_no_audio=skipped_no_audio,
+        skipped_reviewed=skipped_reviewed,
+        skipped_missing=skipped_missing,
+    )
+
+
+@router.get("/reprocess/status", response_model=ReprocessStatusResponse)
+async def get_reprocess_status(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_logs_db),
+):
+    """Return idle-priority reprocessing queue status and active/recent jobs."""
+    recent_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    queued_rows = (
+        db.query(ReprocessJob.log_entry_id, ReprocessJob.status)
+        .filter(ReprocessJob.status.in_(["queued", "running"]))
+        .all()
+    )
+    queued_count = sum(1 for _, st in queued_rows if st == "queued")
+    running_count = sum(1 for _, st in queued_rows if st == "running")
+    queued_log_ids = list(dict.fromkeys(int(lid) for lid, _ in queued_rows))
+
+    completed_recent = (
+        db.query(func.count(ReprocessJob.id))
+        .filter(
+            ReprocessJob.status == "completed",
+            ReprocessJob.completed_at.is_not(None),
+            ReprocessJob.completed_at >= recent_cutoff,
+        )
+        .scalar()
+        or 0
+    )
+    failed_recent = (
+        db.query(func.count(ReprocessJob.id))
+        .filter(
+            ReprocessJob.status == "failed",
+            ReprocessJob.completed_at.is_not(None),
+            ReprocessJob.completed_at >= recent_cutoff,
+        )
+        .scalar()
+        or 0
+    )
+
+    active_row = (
+        db.query(ReprocessJob)
+        .filter(ReprocessJob.status == "running")
+        .order_by(ReprocessJob.started_at.asc(), ReprocessJob.id.asc())
+        .first()
+    )
+    failure_rows = (
+        db.query(ReprocessJob)
+        .filter(
+            ReprocessJob.status == "failed",
+            ReprocessJob.completed_at.is_not(None),
+            ReprocessJob.completed_at >= recent_cutoff,
+        )
+        .order_by(ReprocessJob.completed_at.desc(), ReprocessJob.id.desc())
+        .limit(5)
+        .all()
+    )
+
+    lookup_ids = {int(j.log_entry_id) for j in failure_rows}
+    if active_row is not None:
+        lookup_ids.add(int(active_row.log_entry_id))
+    logs_map = (
+        {
+            int(row.id): row
+            for row in db.query(LogEntry).filter(LogEntry.id.in_(list(lookup_ids))).all()
+        }
+        if lookup_ids
+        else {}
+    )
+
+    processor = get_processor()
+    live_queue_count = 0
+    try:
+        live_queue_count = int(processor.get_queue_count())
+    except OSError:
+        live_queue_count = 0
+
+    return ReprocessStatusResponse(
+        queued=queued_count,
+        running=running_count,
+        completed_recent=int(completed_recent),
+        failed_recent=int(failed_recent),
+        live_queue_count=live_queue_count,
+        processor_running=bool(getattr(processor, "running", False)),
+        processor_paused=bool(getattr(processor, "paused", False)),
+        active_job=(
+            _serialize_reprocess_job(active_row, logs_map.get(int(active_row.log_entry_id)))
+            if active_row is not None
+            else None
+        ),
+        queued_log_ids=queued_log_ids,
+        recent_failures=[
+            _serialize_reprocess_job(j, logs_map.get(int(j.log_entry_id))) for j in failure_rows
+        ],
+    )
+
+
+@router.post("/reprocess/cancel")
+async def cancel_reprocess_jobs(
+    request: Optional[ReprocessCancelRequest] = None,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_logs_db),
+):
+    """Cancel queued reprocessing jobs (all queued if log_ids omitted). Admin only."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    query = db.query(ReprocessJob).filter(ReprocessJob.status == "queued")
+    if request and request.log_ids:
+        query = query.filter(ReprocessJob.log_entry_id.in_(list(dict.fromkeys(request.log_ids))))
+    cancelled = query.update(
+        {ReprocessJob.status: "cancelled", ReprocessJob.completed_at: utcnow()},
+        synchronize_session=False,
+    )
+    db.commit()
+    return {"cancelled": int(cancelled or 0)}
 
 
 @router.delete("/{log_id}")

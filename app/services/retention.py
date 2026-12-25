@@ -242,6 +242,16 @@ def delete_log_entry_dependents(
 
             links_total += _delete_in(session, "event_transcript_links", "log_entry_id", chunk)
             spans_total += _delete_in(session, "span_store", "log_entry_id", chunk)
+            has_reprocess_table = bool(
+                session.execute(
+                    text(
+                        "SELECT 1 FROM sqlite_master "
+                        "WHERE type='table' AND name='reprocess_jobs' LIMIT 1"
+                    )
+                ).scalar()
+            )
+            if has_reprocess_table:
+                _delete_in(session, "reprocess_jobs", "log_entry_id", chunk)
 
     return obs_total, links_total, spans_total
 

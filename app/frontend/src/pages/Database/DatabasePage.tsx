@@ -12,11 +12,13 @@ import {
 import { DatabaseDateRangePicker } from '@/components/database/DatabaseDateRangePicker'
 import { TalkgroupMultiSelect } from '@/components/database/TalkgroupMultiSelect'
 import { errorMessage } from '@/types/api'
-import type { LogsSortBy, LogsSortOrder } from '@/types/logs'
+import type { LogListEntry, LogsSortBy, LogsSortOrder } from '@/types/logs'
 
 import { LogRow } from './components/LogRow'
 import { LogExpandedRow } from './components/LogExpandedRow'
 import { MobileLogCard } from './components/MobileLogCard'
+import { ReprocessModal } from './components/ReprocessModal'
+import { ReprocessStatusBar } from './components/ReprocessStatusBar'
 import { ColResizeHandle, useResizableColumns } from '@/pages/DataExplorer/hooks/useResizableColumns'
 import { WorkbenchRefreshControl } from '@/pages/DataExplorer/components/WorkbenchRefreshControl'
 import { RadioLoader } from '@/components/ui/RadioLoader'
@@ -119,6 +121,8 @@ export function DatabasePage() {
   const [page, setPage] = useState(1)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [selectedRowsById, setSelectedRowsById] = useState<Map<number, LogListEntry>>(() => new Map())
+  const [reprocessTarget, setReprocessTarget] = useState<{ ids: number[]; rows: LogListEntry[] } | null>(null)
   const {
     widths: colWidths,
     totalWidth: colTotalWidth,
@@ -216,14 +220,85 @@ export function DatabasePage() {
     }
   }, [someOnPageSelected])
 
-  const toggleRowSelect = useCallback((id: number) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
+  const reprocessStatusQuery = useQuery({
+    queryKey: ['logs-reprocess-status'],
+    queryFn: () => logsApi.reprocessStatus(),
+    refetchInterval: (q) => {
+      const d = q.state.data
+      if (d && (d.queued > 0 || d.running > 0)) return 2000
+      return false
+    },
+  })
+  const reprocessStatus = reprocessStatusQuery.data
+
+  const activeReprocessId = reprocessStatus?.active_job?.log_entry_id ?? null
+  const queuedReprocessSet = useMemo(
+    () => new Set(reprocessStatus?.queued_log_ids ?? []),
+    [reprocessStatus?.queued_log_ids],
+  )
+  const getReprocessState = useCallback(
+    (id: number): 'running' | 'queued' | null => {
+      if (activeReprocessId === id) return 'running'
+      if (queuedReprocessSet.has(id)) return 'queued'
+      return null
+    },
+    [activeReprocessId, queuedReprocessSet],
+  )
+
+  const prevReprocessRef = useRef<{ completed: number; active: number } | null>(null)
+  useEffect(() => {
+    if (!reprocessStatus) return
+    const nextCompleted = reprocessStatus.completed_recent
+    const nextActive = reprocessStatus.queued + reprocessStatus.running
+    const prev = prevReprocessRef.current
+    if (prev && (nextCompleted > prev.completed || (prev.active > 0 && nextActive < prev.active))) {
+      void queryClient.invalidateQueries({ queryKey: ['database-logs'] })
+      void queryClient.invalidateQueries({ queryKey: ['database-overview'] })
+    }
+    prevReprocessRef.current = { completed: nextCompleted, active: nextActive }
+  }, [reprocessStatus, queryClient])
+
+  const cancelReprocessMutation = useMutation({
+    mutationFn: () => logsApi.cancelReprocess(),
+    onSuccess: (res) => {
+      addToast(
+        res.cancelled > 0
+          ? `Cancelled ${res.cancelled} queued reprocess job${res.cancelled === 1 ? '' : 's'}`
+          : 'No queued jobs to cancel',
+        'info',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['logs-reprocess-status'] })
+    },
+    onError: (e: unknown) => addToast(errorMessage(e, 'Failed to cancel reprocess queue'), 'error'),
+  })
+
+  const rowById = useMemo(() => {
+    const map = new Map<number, LogListEntry>()
+    for (const r of rows) map.set(r.id, r)
+    return map
+  }, [rows])
+
+  const toggleRowSelect = useCallback(
+    (id: number) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return next
+      })
+      setSelectedRowsById((prev) => {
+        const next = new Map(prev)
+        if (next.has(id)) {
+          next.delete(id)
+        } else {
+          const found = rowById.get(id)
+          if (found) next.set(id, found)
+        }
+        return next
+      })
+    },
+    [rowById],
+  )
 
   const toggleSelectPage = useCallback(() => {
     setSelectedIds((prev) => {
@@ -235,7 +310,27 @@ export function DatabasePage() {
       }
       return next
     })
-  }, [allOnPageSelected, pageIds])
+    setSelectedRowsById((prev) => {
+      const next = new Map(prev)
+      if (allOnPageSelected) {
+        for (const id of pageIds) next.delete(id)
+      } else {
+        for (const r of rows) next.set(r.id, r)
+      }
+      return next
+    })
+  }, [allOnPageSelected, pageIds, rows])
+
+  const openBulkReprocessModal = () => {
+    if (!isAdmin || selectedIds.size === 0) return
+    const ids = Array.from(selectedIds)
+    const matchedRows: LogListEntry[] = []
+    for (const id of ids) {
+      const found = selectedRowsById.get(id) ?? rowById.get(id)
+      if (found) matchedRows.push(found)
+    }
+    setReprocessTarget({ ids, rows: matchedRows })
+  }
 
   const delMutation = useMutation({
     mutationFn: (id: number) => logsApi.delete(id),
@@ -497,12 +592,24 @@ export function DatabasePage() {
             <button
               type="button"
               className="text-indigo-300 hover:text-white underline cursor-pointer"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={() => {
+                setSelectedIds(new Set())
+                setSelectedRowsById(new Map())
+              }}
             >
               Clear selection
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                className="ss-btn-ghost h-7 px-3 text-xs text-amber-300 border-amber-500/30 hover:bg-amber-500/15 cursor-pointer"
+                onClick={openBulkReprocessModal}
+              >
+                Schedule Reprocess ({selectedIds.size})
+              </button>
+            )}
             <button
               type="button"
               className="ss-btn-primary inline-flex h-7 items-center gap-1.5 px-3 text-xs cursor-pointer disabled:opacity-50"
@@ -525,6 +632,13 @@ export function DatabasePage() {
           </div>
         </div>
       )}
+
+      <ReprocessStatusBar
+        status={reprocessStatus}
+        isAdmin={isAdmin}
+        isCancelling={cancelReprocessMutation.isPending}
+        onCancelQueue={() => cancelReprocessMutation.mutate()}
+      />
 
       <div className="ss-workbench-grid-wrap">
         {query.isError && (
@@ -693,11 +807,19 @@ export function DatabasePage() {
                         onToggleExpand={() =>
                           setExpandedId((cur) => (cur === row.id ? null : row.id))
                         }
+                        reprocessState={getReprocessState(row.id)}
                       />
                       {expandedId === row.id && (
                         <tr className="ss-db-expand-tr">
                           <td className="p-0" colSpan={9}>
-                            <LogExpandedRow row={row} />
+                            <LogExpandedRow
+                              row={row}
+                              isAdmin={isAdmin}
+                              reprocessState={getReprocessState(row.id)}
+                              onScheduleReprocess={(targetRow) =>
+                                setReprocessTarget({ ids: [targetRow.id], rows: [targetRow] })
+                              }
+                            />
                           </td>
                         </tr>
                       )}
@@ -790,6 +912,16 @@ export function DatabasePage() {
           </button>
         </div>
       </div>
+
+      <ReprocessModal
+        open={reprocessTarget !== null}
+        rows={reprocessTarget?.rows ?? []}
+        selectedIds={reprocessTarget?.ids ?? []}
+        onClose={() => setReprocessTarget(null)}
+        onSubmitted={() => {
+          void queryClient.invalidateQueries({ queryKey: ['logs-reprocess-status'] })
+        }}
+      />
     </div>
   )
 }

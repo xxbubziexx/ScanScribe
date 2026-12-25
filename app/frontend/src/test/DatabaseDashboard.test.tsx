@@ -36,6 +36,9 @@ vi.mock('@/lib/logs', () => ({
     bulkDelete: vi.fn(),
     unreview: vi.fn(),
     clearReviewed: vi.fn(),
+    reprocess: vi.fn(),
+    reprocessStatus: vi.fn(),
+    cancelReprocess: vi.fn(),
   },
   downloadLogsExport: vi.fn(),
   downloadBulkAudioZip: vi.fn(),
@@ -69,6 +72,18 @@ function wrap(ui: React.ReactElement, initialEntries = ['/data/logs']) {
 describe('Database Workbench Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(logsApi.reprocessStatus).mockResolvedValue({
+      queued: 0,
+      running: 0,
+      completed_recent: 0,
+      failed_recent: 0,
+      live_queue_count: 0,
+      processor_running: true,
+      processor_paused: false,
+      active_job: null,
+      queued_log_ids: [],
+      recent_failures: [],
+    })
   })
 
   it('renders DataExplorerLayout sidebar with all 5 tables, live counts, and telemetry without Overview tab', async () => {
@@ -993,5 +1008,113 @@ describe('Database Workbench Suite', () => {
       )
     })
     window.localStorage.removeItem('scanscribe_search_history_transmissions')
+  })
+
+  it('schedules single and bulk reprocessing, shows status bar, and cancels queue', async () => {
+    vi.mocked(logsApi.activeDates).mockResolvedValue({ dates: ['2026-12-24'] })
+    vi.mocked(logsApi.talkgroups).mockResolvedValue({ talkgroups: ['Fire Dispatch'] })
+    vi.mocked(logsApi.list).mockResolvedValue({
+      total: 2,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      logs: [
+        {
+          id: 701,
+          timestamp: '2026-12-24T12:00:00Z',
+          filename: 'reproc_701.wav',
+          talkgroup: 'Fire Dispatch',
+          transcript: 'VAD_REJECTED',
+          duration: 4.3,
+          file_size: 35000,
+          confidence: 0.0,
+          audio_path: 'audio_storage/2026/12/24/reproc_701.wav',
+          log_date: '2026-12-24',
+          created_at: '2026-12-24T12:00:00Z',
+          is_reviewed: false,
+          corrected_transcript: null,
+        },
+        {
+          id: 702,
+          timestamp: '2026-12-24T12:01:00Z',
+          filename: 'reproc_702.wav',
+          talkgroup: 'Fire Dispatch',
+          transcript: 'No audio clip',
+          duration: 3.1,
+          file_size: 20000,
+          confidence: 0.45,
+          audio_path: 'file not saved',
+          log_date: '2026-12-24',
+          created_at: '2026-12-24T12:01:00Z',
+          is_reviewed: false,
+          corrected_transcript: null,
+        },
+      ],
+    })
+    vi.mocked(logsApi.reprocess).mockResolvedValue({
+      queued: 1,
+      queued_ids: [701],
+      already_queued: 0,
+      skipped_no_audio: 1,
+      skipped_reviewed: 0,
+      skipped_missing: 0,
+    })
+    vi.mocked(logsApi.cancelReprocess).mockResolvedValue({ cancelled: 1 })
+
+    wrap(<DatabasePage />, ['/data/logs'])
+
+    // 1. Expand row 701 and open Schedule Reprocess modal
+    const rowCells = await screen.findAllByText('VAD_REJECTED')
+    fireEvent.click(rowCells[0])
+    const singleBtn = await screen.findByRole('button', { name: 'Schedule Reprocess' })
+    fireEvent.click(singleBtn)
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('#701')
+    const nerToggle = screen.getByLabelText(/Refresh local NER & classification/i) as HTMLInputElement
+    expect(nerToggle.checked).toBe(true)
+
+    // Toggle off and back on, then submit
+    fireEvent.click(nerToggle)
+    expect(nerToggle.checked).toBe(false)
+
+    // Update status mock so refetch shows active queued job
+    vi.mocked(logsApi.reprocessStatus).mockResolvedValue({
+      queued: 1,
+      running: 0,
+      completed_recent: 0,
+      failed_recent: 0,
+      live_queue_count: 2,
+      processor_running: true,
+      processor_paused: false,
+      active_job: null,
+      queued_log_ids: [701],
+      recent_failures: [],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queue for Reprocessing' }))
+    await waitFor(() => {
+      expect(logsApi.reprocess).toHaveBeenCalledWith({
+        ids: [701],
+        refresh_ner: false,
+        skip_reviewed: true,
+      })
+    })
+
+    // Status bar shows yielding to live ingest and Cancel Queue button
+    expect(await screen.findByText(/Yielding to live ingest/i)).toBeInTheDocument()
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel Queue' })
+    fireEvent.click(cancelBtn)
+    await waitFor(() => {
+      expect(logsApi.cancelReprocess).toHaveBeenCalledTimes(1)
+    })
+
+    // 2. Bulk selection button opens modal with both selected clips
+    fireEvent.click(screen.getByLabelText('Select all entries on this page'))
+    const bulkBtn = await screen.findByRole('button', { name: 'Schedule Reprocess (2)' })
+    fireEvent.click(bulkBtn)
+    const bulkDialog = await screen.findByRole('dialog')
+    expect(bulkDialog).toHaveTextContent('2 transmissions selected')
+    expect(bulkDialog).toHaveTextContent('1 without saved audio')
   })
 })

@@ -51,3 +51,44 @@ export type LogsSortBy =
   | 'confidence'
   | 'timestamp_desc'
   | 'timestamp_asc'
+
+export interface ReprocessRequest {
+  ids: number[]
+  refresh_ner: boolean
+  skip_reviewed: boolean
+}
+
+export interface ReprocessEnqueueResponse {
+  queued: number
+  queued_ids: number[]
+  already_queued: number
+  skipped_no_audio: number
+  skipped_reviewed: number
+  skipped_missing: number
+}
+
+export interface ReprocessJobSummary {
+  id: number
+  log_entry_id: number
+  filename: string | null
+  talkgroup: string | null
+  status: string
+  refresh_ner: boolean
+  error: string | null
+  created_at: string | null
+  started_at: string | null
+  completed_at: string | null
+}
+
+export interface ReprocessStatusResponse {
+  queued: number
+  running: number
+  completed_recent: number
+  failed_recent: number
+  live_queue_count: number
+  processor_running: boolean
+  processor_paused: boolean
+  active_job: ReprocessJobSummary | null
+  queued_log_ids: number[]
+  recent_failures: ReprocessJobSummary[]
+}

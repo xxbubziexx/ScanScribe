@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ...config import get_settings
 from ...database import EventsSessionLocal, LogsSessionLocal
-from ...models.event import Event, EventTranscriptLink, Monitor, SpanStore
+from ...models.event import EntityObservation, Event, EventTranscriptLink, Monitor, SpanStore
 from ...models.log_entry import LogEntry
 from ..events_common import event_work_lock, parse_json_list
 from ..events_debug import append_ner as debug_append_ner, append_pipeline_debug
@@ -21,6 +21,7 @@ from ..websocket import websocket_manager
 from .context import get_global_prompt_rules, is_pure_chatter, merge_list_field
 from .incidents import create_event_full, dispatch_geocoding_for_event, summarize_event_attachments
 from .spans import (
+    comma_join_parts,
     entities_json,
     entity_observations_from_entities,
     span_store_from_entities,
@@ -752,6 +753,135 @@ def process_transcript_for_monitor(
     finally:
         events_db.close()
         logs_db.close()
+
+
+def refresh_local_ner_for_log(
+    log_entry_id: int,
+    talkgroup: str,
+    transcript: str,
+    log_timestamp=None,
+) -> bool:
+    """Re-run local ModernBERT NER/classification in place for a log entry (zero LLM calls).
+
+    Updates existing SpanStore rows in place so EventTranscriptLink references stay intact,
+    replaces associated EntityObservation rows, and never invokes the OpenRouter router.
+    """
+    settings = get_settings()
+    cfg = getattr(settings.config, "events_pipeline", None)
+    if not is_events_pipeline_active(cfg) or not cfg.ner_model_path:
+        return False
+    if not ensure_ner_model_loaded():
+        return False
+
+    events_db = EventsSessionLocal()
+    try:
+        existing_spans = (
+            events_db.query(SpanStore)
+            .filter(SpanStore.log_entry_id == log_entry_id)
+            .order_by(SpanStore.id.asc())
+            .all()
+        )
+        spans_by_monitor: Dict[int, SpanStore] = {}
+        for sp in existing_spans:
+            if sp.monitor_id is not None and sp.monitor_id not in spans_by_monitor:
+                spans_by_monitor[int(sp.monitor_id)] = sp
+
+        if spans_by_monitor:
+            target_monitor_ids = list(spans_by_monitor.keys())
+        else:
+            target_monitor_ids = get_matching_monitor_ids(events_db, talkgroup or "")
+
+        if not target_monitor_ids:
+            return False
+
+        strip_commas = bool(getattr(cfg, "ner_strip_commas", True))
+        ner_threshold = float(getattr(cfg, "ner_confidence_threshold", 0.0) or 0.0)
+        ner_aggregation = str(getattr(cfg, "ner_aggregation", "first") or "first")
+        suppress_on_noise = bool(getattr(cfg, "ner_suppress_on_noise", True))
+        noise_threshold = float(getattr(cfg, "ner_noise_threshold", 0.5) or 0.5)
+        ner_text = normalize_span_for_ner(transcript, strip_commas)
+
+        analysis = analyze_transcript(
+            ner_text,
+            threshold=ner_threshold,
+            aggregation=ner_aggregation,
+            suppress_ner_on_noise=suppress_on_noise,
+            noise_threshold=noise_threshold,
+        )
+        entities = analysis.get("entities") or {}
+        raw_output = analysis.get("raw_output") or []
+        seq_label = analysis.get("seq_label")
+        seq_score = analysis.get("seq_score")
+        suppressed_by_noise = bool(analysis.get("suppressed_by_noise"))
+        norm_seq_label = (
+            seq_label.strip().upper() if isinstance(seq_label, str) and seq_label.strip() else None
+        )
+        norm_seq_score = float(seq_score) if seq_score is not None else None
+
+        for mid in target_monitor_ids:
+            span_row = spans_by_monitor.get(mid)
+            if span_row is not None:
+                span_row.talkgroup = talkgroup or None
+                span_row.transcript = transcript
+                span_row.evt_type = comma_join_parts(entities.get("EVT_TYPE", []))
+                span_row.units = comma_join_parts(entities.get("UNIT", []))
+                span_row.locations = comma_join_parts(entities.get("LOC", []))
+                span_row.addresses = comma_join_parts(entities.get("ADDRESS", []))
+                span_row.status = comma_join_parts(entities.get("STATUS", []))
+                span_row.time_mentions = comma_join_parts(entities.get("TIME", []))
+                span_row.seq_label = norm_seq_label
+                span_row.seq_score = norm_seq_score
+                span_row.suppressed_by_noise = suppressed_by_noise
+                events_db.flush()
+
+                events_db.query(EntityObservation).filter(
+                    (EntityObservation.span_store_id == span_row.id)
+                    | (
+                        (EntityObservation.log_entry_id == log_entry_id)
+                        & (EntityObservation.monitor_id == mid)
+                    )
+                ).delete(synchronize_session=False)
+            else:
+                span_row = span_store_from_entities(
+                    mid,
+                    talkgroup or "",
+                    transcript,
+                    log_entry_id,
+                    entities,
+                    seq_label=seq_label,
+                    seq_score=seq_score,
+                    suppressed_by_noise=suppressed_by_noise,
+                )
+                events_db.add(span_row)
+                events_db.flush()
+
+            obs_rows = entity_observations_from_entities(
+                span_store_id=span_row.id,
+                monitor_id=mid,
+                talkgroup=talkgroup or "",
+                log_entry_id=log_entry_id,
+                entities=entities,
+                ts=log_timestamp,
+                raw_output=raw_output,
+                transcript=transcript,
+                strip_commas=strip_commas,
+            )
+            for obs in obs_rows:
+                events_db.add(obs)
+
+        events_db.commit()
+        return True
+    except Exception as exc:
+        events_db.rollback()
+        logger.warning(
+            "Local NER refresh failed for log_entry_id=%s: %s",
+            log_entry_id,
+            exc,
+            exc_info=True,
+        )
+        return False
+    finally:
+        events_db.close()
 
 
 # Aliases for backward compatibility

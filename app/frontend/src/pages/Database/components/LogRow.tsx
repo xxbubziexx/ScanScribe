@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/Spinner'
 import { downloadAudioFile } from '@/lib/logs'
 import type { LogListEntry } from '@/types/logs'
 import { formatBytes } from '../utils/formatBytes'
@@ -11,6 +12,7 @@ export function LogRow({
   deleting,
   expanded,
   onToggleExpand,
+  reprocessState = null,
 }: {
   row: LogListEntry
   isAdmin: boolean
@@ -20,6 +22,7 @@ export function LogRow({
   deleting: boolean
   expanded: boolean
   onToggleExpand: () => void
+  reprocessState?: 'running' | 'queued' | null
 }) {
   const hasAudio = row.audio_path && row.audio_path !== 'file not saved'
   const transcriptText = row.corrected_transcript || row.transcript || '—'
@@ -90,16 +93,29 @@ export function LogRow({
       </td>
       <td>
         <span
-          className={`block w-full truncate ${
+          className={`flex w-full items-center gap-1.5 min-w-0 ${
             isVadRejected ? 'font-mono text-[11px] italic text-zinc-500' : 'font-medium text-slate-100'
           }`}
         >
-          {row.is_reviewed && (
-            <span className="text-emerald-400 font-bold mr-1" title="Reviewed">
-              ✓
+          {reprocessState === 'running' && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-indigo-300 not-italic">
+              <Spinner size={9} />
+              Reprocessing
             </span>
           )}
-          {transcriptText}
+          {reprocessState === 'queued' && (
+            <span className="inline-flex shrink-0 items-center rounded-sm border border-amber-500/35 bg-amber-500/15 px-1.5 py-0 font-mono text-[9.5px] font-semibold uppercase tracking-wide text-amber-300 not-italic">
+              Queued
+            </span>
+          )}
+          <span className="truncate">
+            {row.is_reviewed && (
+              <span className="text-emerald-400 font-bold mr-1" title="Reviewed">
+                ✓
+              </span>
+            )}
+            {transcriptText}
+          </span>
         </span>
       </td>
       <td className="whitespace-nowrap font-mono font-medium tabular-nums text-amber-300/90">
